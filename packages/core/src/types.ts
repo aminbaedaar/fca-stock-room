@@ -176,6 +176,13 @@ export const FIELD_KINDS = {
   other: 'Other',
 } as const;
 export type FieldKind = keyof typeof FIELD_KINDS;
+/** A job can be several types at once (e.g. lightbox + banner frame + pasting): stored as 'lightbox,banner_frame,pasting'. */
+export const fieldKinds = (kind: string): FieldKind[] => {
+  const parts = (kind || '').split(',').map((s) => s.trim());
+  return (Object.keys(FIELD_KINDS) as FieldKind[]).filter((k) => parts.includes(k));
+};
+export const fieldKindValue = (kinds: FieldKind[]): string => (Object.keys(FIELD_KINDS) as FieldKind[]).filter((k) => kinds.includes(k)).join(',');
+export const fieldKindLabel = (kind: string): string => fieldKinds(kind).map((k) => FIELD_KINDS[k]).join(' + ') || FIELD_KINDS.other;
 export const FIELD_GROUPS = { item: 'Items', pasting: 'Pasting', labour: 'Labour', transport: 'Transport' } as const;
 export type FieldGroup = keyof typeof FIELD_GROUPS;
 export const PAY_METHODS = { momo: 'MoMo', cash: 'Cash', bank: 'Bank' } as const;
@@ -188,7 +195,8 @@ export interface FieldEbm { id: string; number: string; date: string; what: stri
 export interface FieldJob {
   id: string;
   job_no: string;
-  kind: FieldKind;
+  /** One or more FieldKind values joined by commas. */
+  kind: string;
   client: string;
   details: string;
   site: string;

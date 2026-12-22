@@ -48,7 +48,7 @@ let mesh: string;
 beforeAll(async () => {
   db = new PGlite();
   await db.exec(SHIM);
-  for (const f of ['0001_schema.sql', '0002_functions.sql', '0003_rls.sql', '0004_sqm.sql', '0005_calculator_role.sql', '0006_viewer_calculator_only.sql', '0007_team_and_reverse.sql', '0008_new_users_viewer.sql', '0009_special_jobs.sql', '0010_special_jobs_deleted.sql', '0011_approve_new_members.sql', '0012_catch_up_live.sql', '0013_sales_order_jobs.sql', '0014_field_jobs.sql', '0015_stock_purchases.sql']) await db.exec(migration(f));
+  for (const f of ['0001_schema.sql', '0002_functions.sql', '0003_rls.sql', '0004_sqm.sql', '0005_calculator_role.sql', '0006_viewer_calculator_only.sql', '0007_team_and_reverse.sql', '0008_new_users_viewer.sql', '0009_special_jobs.sql', '0010_special_jobs_deleted.sql', '0011_approve_new_members.sql', '0012_catch_up_live.sql', '0013_sales_order_jobs.sql', '0014_field_jobs.sql', '0015_stock_purchases.sql', '0016_field_job_types.sql']) await db.exec(migration(f));
   await db.exec('grant usage on schema public, auth to authenticated; grant select on all tables in schema public to authenticated;');
   for (const n of ['amin', 'stella', 'boss', 'mary', 'eric', 'carl', 'fina']) await signUp(n);
   for (const n of ['stella', 'boss', 'mary', 'eric', 'carl', 'fina']) await as('amin', 'select approve_member($1, true)', [users[n]]);
@@ -446,6 +446,14 @@ describe('field jobs', () => {
     expect((await as('eric', 'select id from field_jobs')).length).toBe(0);
     for (const n of ['mary', 'fina', 'boss']) expect((await as(n, 'select id from field_jobs')).length).toBe(1);
     await expect(save('stella', randomUUID(), { ...body(), in_charge: '' })).rejects.toThrow(/person in charge/);
+  });
+
+  it('a job can be several types at once; repeats are dropped and the order is fixed', async () => {
+    const [r] = await save('stella', randomUUID(), { ...body(), kind: 'pasting, lightbox,banner_frame,pasting' });
+    expect(r.kind).toBe('lightbox,banner_frame,pasting');
+    await expect(save('stella', randomUUID(), { ...body(), kind: 'lightbox,rocket' })).rejects.toThrow(/type of job/);
+    await expect(save('stella', randomUUID(), { ...body(), kind: '' })).rejects.toThrow(/type of job/);
+    await db.exec(`delete from field_jobs where id <> '${job}'`);
   });
 
   it('only Admin and Boss change a sent job; the change is kept in the history', async () => {

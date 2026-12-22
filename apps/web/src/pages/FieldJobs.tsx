@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ClipboardEvent } from 'react';
 import {
-  can, fieldMoney, FIELD_GROUPS, FIELD_KINDS, fmtDateTime, kigaliDay, PAY_METHODS, sqmDate,
+  can, fieldMoney, FIELD_GROUPS, FIELD_KINDS, fieldKindLabel, fieldKinds, fieldKindValue, fmtDateTime, kigaliDay, PAY_METHODS, sqmDate,
   type FieldGroup, type FieldJob, type FieldKind, type FieldLine, type PayMethod,
 } from '@fca/core';
 import { backend, newId, useStore } from '../data/store';
@@ -51,7 +51,7 @@ export function FieldJobs() {
   const jobs = data.fieldJobs;
   const q = search.trim().toLowerCase();
   const found = useMemo(
-    () => (q ? jobs.filter((j) => [j.job_no, j.client, j.in_charge, j.created_by_name, j.so_number, j.site, j.details].some((t) => t.toLowerCase().includes(q))) : jobs),
+    () => (q ? jobs.filter((j) => [j.job_no, j.client, j.in_charge, j.created_by_name, j.so_number, j.site, j.details, fieldKindLabel(j.kind)].some((t) => t.toLowerCase().includes(q))) : jobs),
     [jobs, q],
   );
   if (!me) return null;
@@ -196,7 +196,7 @@ function JobCard({ j, open }: { j: FieldJob; open: Open }) {
       )}
       <div className="sj-top">
         <span className="pill so-no">{j.job_no}</span>
-        <span className="pill">{FIELD_KINDS[j.kind]}</span>
+        <span className="pill">{fieldKindLabel(j.kind)}</span>
         <span className={`pill ${STATUS[j.status][1]}`}>{STATUS[j.status][0]}</span>
         {approved && m.toPay > 0 && <span className="pill rejected">To pay {money(m.toPay)}</span>}
         {approved && m.ebmLeft > 0 && <span className="pill pending">EBM missing {money(m.ebmLeft)}</span>}
@@ -345,7 +345,7 @@ const blankLine = (group: FieldGroup): FieldLine => ({ id: newId().slice(0, 12),
 
 function JobForm({ job, onClose }: { job: FieldJob | null; onClose: () => void }) {
   const { me, dispatch, toast } = useStore();
-  const [kind, setKind] = useState<FieldKind>(job?.kind ?? 'lightbox');
+  const [kinds, setKinds] = useState<FieldKind[]>(job ? fieldKinds(job.kind) : ['lightbox']);
   const [client, setClient] = useState(job?.client ?? '');
   const [inCharge, setInCharge] = useState(job?.in_charge ?? '');
   const [phone, setPhone] = useState(job?.in_charge_phone ?? '');
@@ -377,7 +377,8 @@ function JobForm({ job, onClose }: { job: FieldJob | null; onClose: () => void }
   };
   const save = () => {
     if (uploading) return toast('Wait: pictures are still uploading.', 'error');
-    const fields: FieldFields = { kind, client, in_charge: inCharge, in_charge_phone: phone, start_date: start, days: Number(days), site, so_number: so, details, lines: lines.filter((l) => l.what.trim() || l.unit_price), files };
+    if (!kinds.length) return toast('Tick at least one type of job.', 'error');
+    const fields: FieldFields = { kind: fieldKindValue(kinds), client, in_charge: inCharge, in_charge_phone: phone, start_date: start, days: Number(days), site, so_number: so, details, lines: lines.filter((l) => l.what.trim() || l.unit_price), files };
     if (dispatch({ kind: 'saveField', id: newId(), job_id: job?.id ?? newId(), job: fields, reason })) {
       toast(job ? 'Job saved' : 'Job sent for approval');
       onClose();
@@ -424,10 +425,18 @@ function JobForm({ job, onClose }: { job: FieldJob | null; onClose: () => void }
     >
       <div className="fields" onPaste={onPaste}>
         <Field label="Client of the job *"><input value={client} onChange={(e) => setClient(e.target.value)} maxLength={120} autoFocus /></Field>
-        <Field label="Type of job">
-          <select value={kind} onChange={(e) => setKind(e.target.value as FieldKind)}>
-            {(Object.keys(FIELD_KINDS) as FieldKind[]).map((k) => <option key={k} value={k}>{FIELD_KINDS[k]}</option>)}
-          </select>
+        <Field label="Type of job (tick all that are in this job) *" full>
+          <div className="chips" role="group" aria-label="Type of job">
+            {(Object.keys(FIELD_KINDS) as FieldKind[]).map((k) => {
+              const on = kinds.includes(k);
+              return (
+                <button key={k} type="button" className={`chip${on ? ' on' : ''}`} aria-pressed={on}
+                  onClick={() => setKinds((ks) => (on ? ks.filter((x) => x !== k) : [...ks, k]))}>
+                  {on ? '✓ ' : ''}{FIELD_KINDS[k]}
+                </button>
+              );
+            })}
+          </div>
         </Field>
         <Field label="Person in charge (who does the job) *"><input value={inCharge} onChange={(e) => setInCharge(e.target.value)} maxLength={120} /></Field>
         <Field label="Phone of the person in charge"><input value={phone} onChange={(e) => setPhone(e.target.value)} maxLength={40} inputMode="tel" /></Field>

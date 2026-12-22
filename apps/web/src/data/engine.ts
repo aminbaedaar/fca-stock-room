@@ -1,4 +1,4 @@
-import { can, CATEGORIES, purchaseMoney, UNITS, type Purchase, fieldMoney, FIELD_GROUPS, FIELD_KINDS, itemLabel, kigaliDay, round, SO_TASKS, specialSqm, type FieldJob, type Item, type Member, type Move, type Permission, type SoJob, type SoTask, type SpecialJob } from '@fca/core';
+import { can, CATEGORIES, purchaseMoney, UNITS, type Purchase, fieldMoney, FIELD_GROUPS, FIELD_KINDS, fieldKinds, fieldKindValue, itemLabel, kigaliDay, round, SO_TASKS, specialSqm, type FieldJob, type Item, type Member, type Move, type Permission, type SoJob, type SoTask, type SpecialJob } from '@fca/core';
 import { fmtDate } from '@fca/core';
 import type { Op, Snapshot } from './types';
 
@@ -408,7 +408,8 @@ export function applyOp(s: Snapshot, op: Op, me: Member): Snapshot {
     case 'saveField': {
       require(me, 'field');
       const f = op.job;
-      if (!(f.kind in FIELD_KINDS)) throw new OpError('Choose the type of job.');
+      const kind = fieldKindValue(fieldKinds(f.kind));
+      if (!kind || f.kind.split(',').some((k) => !(k.trim() in FIELD_KINDS))) throw new OpError('Choose the type of job.');
       const client = clean(f.client, 120);
       const in_charge = clean(f.in_charge, 120);
       if (!client) throw new OpError('Enter the client of the job.');
@@ -427,7 +428,7 @@ export function applyOp(s: Snapshot, op: Op, me: Member): Snapshot {
         return { ...l, what, qty: round(l.qty, 2), unit_price: round(l.unit_price, 2) };
       });
       const fields = {
-        kind: f.kind, client, in_charge, details: clean(f.details, 1000), site: clean(f.site, 200), so_number: clean(f.so_number, 60),
+        kind, client, in_charge, details: clean(f.details, 1000), site: clean(f.site, 200), so_number: clean(f.so_number, 60),
         in_charge_phone: clean(f.in_charge_phone, 40), start_date: f.start_date, days: Math.round(f.days), lines, files: [...f.files],
       };
       const now = new Date().toISOString();

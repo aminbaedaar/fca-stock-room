@@ -1,4 +1,4 @@
-import type { Category, Count, FieldJob, Purchase, PurchaseLine, FieldKind, FieldLine, Item, Member, Move, PayMethod, Report, Role, SoJob, SoStep, SoTask, SpecialJob, SpecialKind, SpecialLine, SpecialStage, SqmMaterial, StockRequest, Unit } from '@fca/core';
+import type { Category, Count, FieldJob, Purchase, PurchaseLine, FieldLine, Item, Member, Move, PayMethod, Report, Role, SoJob, SoStep, SoTask, SpecialJob, SpecialKind, SpecialLine, SpecialStage, SqmMaterial, StockRequest, Unit } from '@fca/core';
 
 export interface Snapshot {
   items: Item[];
@@ -80,7 +80,8 @@ export interface PurchaseFields {
 }
 
 export interface FieldFields {
-  kind: FieldKind;
+  /** One or more FieldKind values joined by commas. */
+  kind: string;
   client: string;
   details: string;
   site: string;

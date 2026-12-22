@@ -1,7 +1,7 @@
 // PDFs for field jobs: the contract-style job sheet for the person in charge to sign,
 // and the monthly summary for Admin, Boss and Finance. Same First Choice look as the other reports.
 
-import { fieldMoney, FIELD_GROUPS, FIELD_KINDS, PAY_METHODS, purchaseMoney, sqmDate, type FieldJob, type Purchase } from '@fca/core';
+import { fieldMoney, FIELD_GROUPS, fieldKindLabel, PAY_METHODS, purchaseMoney, sqmDate, type FieldJob, type Purchase } from '@fca/core';
 import { loadLogo, type Logo } from './specialPdf';
 
 type RGB = [number, number, number];
@@ -115,7 +115,7 @@ export async function buildFieldContract(j: FieldJob, madeBy: string, photoUrl: 
     margin: { left: M, right: M },
     body: [
       ['Client', j.client],
-      ['Type of job', FIELD_KINDS[j.kind]],
+      ['Type of job', fieldKindLabel(j.kind)],
       ['Person in charge', `${j.in_charge}${j.in_charge_phone ? ` · ${j.in_charge_phone}` : ''}`],
       ['Made by (FCA)', j.created_by_name],
       ['Days of the job', `${j.days} day${j.days > 1 ? 's' : ''} · ${sqmDate(j.start_date)}${j.days > 1 ? ` to ${sqmDate(endDay(j))}` : ''}`],
@@ -309,7 +309,7 @@ export async function buildFieldMonthly(all: FieldJob[], month: string, madeBy: 
     body: ofMonth.length
       ? ofMonth.map((j) => {
           const m = fieldMoney(j);
-          return [j.job_no, sqmDate(j.start_date), `${j.client} · ${FIELD_KINDS[j.kind]}`, j.in_charge, j.created_by_name, st(j), rwf(m.cost), rwf(m.paid), j.cancelled ? '–' : rwf(m.toPay), j.cancelled ? '–' : rwf(m.ebmLeft)];
+          return [j.job_no, sqmDate(j.start_date), `${j.client} · ${fieldKindLabel(j.kind)}`, j.in_charge, j.created_by_name, st(j), rwf(m.cost), rwf(m.paid), j.cancelled ? '–' : rwf(m.toPay), j.cancelled ? '–' : rwf(m.ebmLeft)];
         })
       : [[{ content: 'No field jobs this month.', colSpan: 10, styles: { textColor: MUT } }]],
     columnStyles: { 0: { fontStyle: 'bold' }, 6: { halign: 'right' }, 7: { halign: 'right' }, 8: { halign: 'right' }, 9: { halign: 'right' } },
