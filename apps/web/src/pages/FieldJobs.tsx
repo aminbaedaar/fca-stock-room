@@ -224,7 +224,7 @@ function JobCard({ j, open }: { j: FieldJob; open: Open }) {
 
       <details className="small">
         <summary className="muted">Cost lines ({j.lines.length})</summary>
-        <table className="table fj-lines">
+        <div className="fj-scroll"><table className="table fj-lines">
           <thead><tr><th>Line</th><th className="num">Qty / sqm / days</th><th className="num">Price</th><th className="num">Total</th><th>EBM</th></tr></thead>
           <tbody>
             {j.lines.map((l) => (
@@ -237,7 +237,7 @@ function JobCard({ j, open }: { j: FieldJob; open: Open }) {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
       </details>
 
       {j.files.length > 0 && (

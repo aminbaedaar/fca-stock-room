@@ -137,22 +137,25 @@ function Card({ p, open }: { p: Purchase; open: (k: 'edit' | 'decide' | 'pay' | 
       </div>
       <h3 className="sj-client">{p.supplier}{p.supplier_phone && <span className="muted"> · {p.supplier_phone}</span>}</h3>
       {p.status === 'rejected' && p.decide_note && <p className="small neg">Sent back by {p.decided_by_name}: {p.decide_note}</p>}
-      <table className="table fj-lines small">
-        <thead><tr><th>Item</th><th>GSM</th><th>Size</th><th className="num">Qty</th><th className="num">Price</th><th className="num">Total</th></tr></thead>
+      <div className="fj-scroll"><table className="table fj-lines small">
+        <thead><tr><th>Item</th><th className="hide-sm">GSM</th><th className="hide-sm">Size</th><th className="num">Qty</th><th className="num">Price</th><th className="num">Total</th></tr></thead>
         <tbody>
           {p.lines.map((l) => (
             <tr key={l.id}>
-              <td>{l.name}{!l.item_id && p.status !== 'received' && <span className="muted"> (new item)</span>}</td>
-              <td>{l.gsm || '–'}</td>
-              <td>{l.size || '–'}</td>
+              <td>
+                {l.name}{!l.item_id && p.status !== 'received' && <span className="muted"> (new item)</span>}
+                {(l.gsm || l.size) && <div className="muted show-sm">{[l.gsm && `${l.gsm} GSM`, l.size].filter(Boolean).join(' · ')}</div>}
+              </td>
+              <td className="hide-sm">{l.gsm || '–'}</td>
+              <td className="hide-sm">{l.size || '–'}</td>
               <td className="num">{l.received != null && l.received !== l.qty ? <><s className="muted">{l.qty}</s> {l.received}</> : l.received ?? l.qty} {l.unit}</td>
               <td className="num">{money(l.unit_price)}</td>
               <td className="num">{money((l.received ?? l.qty) * l.unit_price)}</td>
             </tr>
           ))}
-          <tr><td colSpan={5}><b>Total</b></td><td className="num"><b>{money(m.cost)}</b></td></tr>
+          <tr><td><b>Total</b></td><td className="hide-sm" colSpan={2} /><td colSpan={2} /><td className="num"><b>{money(m.cost)}</b></td></tr>
         </tbody>
-      </table>
+      </table></div>
       {p.notes && <p className="small" style={{ margin: '6px 0' }}>{p.notes}</p>}
       {p.files.length > 0 && <div className="sj-photos">{p.files.map((f, i) => <FileThumb key={f} path={f} label={`File ${i + 1}`} bucket={B} />)}</div>}
       {p.payments.length > 0 && (

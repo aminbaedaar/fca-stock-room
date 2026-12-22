@@ -471,3 +471,13 @@ a.sj-thumb { text-decoration: none; }
 @media (max-width: 640px) { .fj-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .pr-line { border: 1px solid var(--border); border-radius: 10px; padding: 10px; margin-bottom: 8px; }
 .pr-line-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; flex-wrap: wrap; }
+.fj-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+@media (max-width: 640px) {
+  .fj-lines th, .fj-lines td { padding: 6px 5px; font-size: 12px; }
+  .fj-lines th { letter-spacing: 0; }
+}
+.show-sm { display: none; }
+@media (max-width: 640px) {
+  .fj-lines .hide-sm { display: none; }
+  .fj-lines .show-sm { display: block; font-size: 11px; }
+}
