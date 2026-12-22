@@ -1,6 +1,6 @@
 [package]
 name = "fca-stock-room"
-version = "1.6.1"
+version = "1.6.2"
 description = "FCA Stock Room"
 authors = ["First Choice Africa Limited"]
 edition = "2021"
