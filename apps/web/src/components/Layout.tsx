@@ -51,7 +51,14 @@ export function Layout() {
   const seesStock = can(me.role, 'view');
   const today = kigaliDay();
   const lateSo = data.soJobs.filter((j) => !j.cancelled && j.step !== 'done' && !!j.due_date && j.due_date < today).length;
-  const links: [string, string, number?][] = !seesStock ? [['/calculator', t('nav.calculator')], ['/so-jobs', t('nav.soJobs'), lateSo], ['/complimentary', t('nav.complimentary')], ['/no-sales-order', t('nav.noSalesOrder')]] : [
+  const fieldBadge = data.fieldJobs.filter((j) =>
+    j.cancelled ? false
+    : can(me.role, 'approve') && j.status === 'pending' ? true
+    : can(me.role, 'field_pay') && j.status === 'approved' && j.requests.some((r) => r.status === 'waiting') ? true
+    : j.created_by === me.user_id && j.status === 'rejected',
+  ).length;
+  const field: [string, string, number] = ['/field-jobs', t('nav.fieldJobs'), fieldBadge];
+  const links: [string, string, number?][] = !seesStock ? [...(me.role === 'finance' ? [field] : []), ['/calculator', t('nav.calculator')], ['/so-jobs', t('nav.soJobs'), lateSo], ...(me.role === 'finance' ? [] : [field]), ['/complimentary', t('nav.complimentary')], ['/no-sales-order', t('nav.noSalesOrder')]] : [
     ['/', t('nav.dashboard')],
     ['/stock', t('nav.stock')],
     ['/movements', t('nav.movements')],
@@ -59,6 +66,7 @@ export function Layout() {
     ['/calculator', t('nav.calculator')],
     ['/jobs', t('nav.jobs')],
     ['/so-jobs', t('nav.soJobs'), lateSo],
+    field,
     ['/complimentary', t('nav.complimentary'), pendingSpecial('complimentary')],
     ['/no-sales-order', t('nav.noSalesOrder'), pendingSpecial('no_sales_order')],
     ...(can(me.role, 'roles') ? [['/team', t('nav.team'), data.members.filter((m) => m.approved === false).length] as [string, string, number]] : []),
@@ -69,7 +77,7 @@ export function Layout() {
       <div className="brandbar" />
       <header className="header">
         <div className="header-inner">
-          <NavLink to={seesStock ? '/' : '/calculator'} className="logo" aria-label={t('app.name')}>
+          <NavLink to={seesStock ? '/' : me.role === 'finance' ? '/field-jobs' : '/calculator'} className="logo" aria-label={t('app.name')}>
             <img src="/logo-mark.png" alt="" />
             <span className="hide-sm">
               <b>{t('app.name')}</b>

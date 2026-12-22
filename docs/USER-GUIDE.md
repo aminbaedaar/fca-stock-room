@@ -2,7 +2,7 @@
 
 For everyone at First Choice Africa Limited. Each section says who can do it.
 
-**Roles:** **Admin** (one person, can do everything) · **Boss** and **Manager** (run the stock) · **Staff** (record stock in and out, ask for material) · **Viewer** (just the Job calculator: no stock, movements or team).
+**Roles:** **Admin** (one person, can do everything) · **Boss** and **Manager** (run the stock) · **Finance** (pays field jobs, sees all field jobs and their money; no stock) · **Staff** (record stock in and out, ask for material) · **Viewer** (just the Job calculator: no stock, movements or team).
 
 ---
 
@@ -148,6 +148,22 @@ The tiles at the top count the jobs at each step and the **Late** ones (due date
 
 Anyone can add jobs and move them on. Only the person who added a job, or a Manager / Boss / Admin, can edit its details or **cancel** it (a reason is required; cancelled jobs are kept).
 
+## Field jobs — everyone (approval: Admin, Boss or Manager; payments: Finance)
+
+For work we give to an outside person (lightbox, banner frame, 3D letters, pasting …).
+
+1. **+ New job:** client of the job, type, **person in charge** (the outside person who does the job) and phone, start date and **days of the job**, site, SO number (if any), job details. Add the cost lines: **items to buy** (qty × price), **pasting** (what is pasted, sqm × price per sqm), **labour and transport**. Mark each line **EBM needed** or **No EBM**. Add pictures and screenshots of the job (photo, file or paste). Every job gets a number like **FJ-2026-0007**.
+2. **Admin, Boss or Manager** press **Approve / send back**. A job sent back shows the reason; its maker fixes it and sends it again.
+3. **Ask for money** on an approved job (amount and what it is for). **Finance** sees every request at the top of the page, presses **Pay**, enters the amount, MoMo / cash / bank, date and reference, and adds the **screenshot of the proof of payment** (required). Finance can also **Add payment** without a request.
+4. **Upload EBM** for each EBM received: EBM number, date, amount, what it is for and a photo. The job shows **EBM received / needed** and how much EBM is still to collect from the person in charge.
+5. **Finish job** opens only when everything is paid and the EBM received covers the lines marked EBM needed.
+
+- Only **Admin and Boss** change a job after it is sent (prices, qty, sqm, money asked, payment amounts). Every change is kept in the job's **History** with the old and new amount, who, when and why.
+- Staff see only the jobs they made; Admin, Boss, Manager and Finance see all of them, with the totals at the top (total cost, paid, still to pay, EBM not received).
+- Search by job number, client or person in charge. Tabs: **Remaining**, Waiting for approval, **Payment remaining**, **EBM remaining** (with the EBM owed by each person in charge), Done, Cancelled, All.
+- **Contract PDF:** the job sheet (details, cost breakdown, payments, EBM, "approved by …") for the person in charge to **sign**, followed by all pictures, payment proofs and EBM photos.
+- **Monthly report** (Admin, Boss, Finance): the month's totals, money by person in charge, every job of the month, and the payment and EBM still remaining on all jobs.
+
 ## Complimentary & no sales order jobs — everyone (approval: Boss or Admin)
 
 There are two separate tabs: **Complimentary** (jobs done free of charge) and **No sales order** (jobs done before the sales order came). Each has its own list and its own weekly PDF.
@@ -177,7 +193,7 @@ How much material each client (or each job) used, from stock outs and approved r
 ## Team & roles — Admin only
 
 - Only the Admin sees the **Team** tab: everyone who has signed in, with their role and when they were last seen. Other people cannot see the team list.
-- **Admin:** new accounts appear at the top under **Waiting for a role** (the Team tab shows a number). Pick their role and press **Give role**. Press **Block** next to someone to stop them using the app (you can approve them again later). Change anyone's role with the drop-down. There must always be at least one Admin. Choose **Viewer** for people who should use the Job calculator and nothing else.
+- **Admin:** new accounts appear at the top under **Waiting for a role** (the Team tab shows a number). Pick their role and press **Give role**. Press **Block** next to someone to stop them using the app (you can approve them again later). Change anyone's role with the drop-down. There must always be at least one Admin. Choose **Viewer** for people who should use the Job calculator and nothing else, and **Finance** for the accounts person who pays field jobs.
 - The table shows exactly who can do what. These rules are enforced by the database, so they can't be bypassed.
 - **Admin:** **Import from Excel** (choose the weekly stock report: new items are added, count history is kept, and items you already have get their stock set to the newest count in the file, saved as a stock take so each change shows in Movements. Check the preview first; untick the box to keep today's stock) and **Download full backup** (everything in one Excel file).
 

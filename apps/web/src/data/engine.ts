@@ -1,4 +1,4 @@
-import { can, itemLabel, kigaliDay, round, SO_TASKS, specialSqm, type Item, type Member, type Move, type Permission, type SoJob, type SoTask, type SpecialJob } from '@fca/core';
+import { can, fieldMoney, FIELD_GROUPS, FIELD_KINDS, itemLabel, kigaliDay, round, SO_TASKS, specialSqm, type FieldJob, type Item, type Member, type Move, type Permission, type SoJob, type SoTask, type SpecialJob } from '@fca/core';
 import { fmtDate } from '@fca/core';
 import type { Op, Snapshot } from './types';
 
@@ -405,6 +405,182 @@ export function applyOp(s: Snapshot, op: Op, me: Member): Snapshot {
       return { ...s, soJobs: s.soJobs.map((j) => (j.id === job.id ? job : j)) };
     }
 
+    case 'saveField': {
+      require(me, 'field');
+      const f = op.job;
+      if (!(f.kind in FIELD_KINDS)) throw new OpError('Choose the type of job.');
+      const client = clean(f.client, 120);
+      const in_charge = clean(f.in_charge, 120);
+      if (!client) throw new OpError('Enter the client of the job.');
+      if (!in_charge) throw new OpError('Enter the person in charge (who does the job).');
+      if (!f.start_date) throw new OpError('Enter the start date of the job.');
+      if (!(f.days >= 1 && f.days <= 365)) throw new OpError('Days of the job must be 1 to 365.');
+      if (f.files.length > 20) throw new OpError('At most 20 pictures per job.');
+      if (!f.lines.length) throw new OpError('Add at least one line (item, pasting, labour or transport).');
+      if (f.lines.length > 60) throw new OpError('At most 60 lines per job.');
+      const lines = f.lines.map((l) => {
+        const what = clean(l.what, 160);
+        if (!(l.group in FIELD_GROUPS)) throw new OpError('Lines are not valid.');
+        if (!what) throw new OpError('Every line needs a name (what it is for).');
+        if (!(l.qty > 0 && l.qty <= 1e6)) throw new OpError(`Quantity of ${what} must be more than 0.`);
+        if (!(l.unit_price >= 0 && l.unit_price <= 1e10)) throw new OpError(`Price of ${what} is not valid.`);
+        return { ...l, what, qty: round(l.qty, 2), unit_price: round(l.unit_price, 2) };
+      });
+      const fields = {
+        kind: f.kind, client, in_charge, details: clean(f.details, 1000), site: clean(f.site, 200), so_number: clean(f.so_number, 60),
+        in_charge_phone: clean(f.in_charge_phone, 40), start_date: f.start_date, days: Math.round(f.days), lines, files: [...f.files],
+      };
+      const now = new Date().toISOString();
+      const old = s.fieldJobs.find((j) => j.id === op.job_id);
+      if (!old) {
+        const year = kigaliDay().slice(0, 4);
+        const job: FieldJob = withTotals({
+          id: op.job_id, job_no: `FJ-${year}-${String(s.fieldJobs.length + 1).padStart(4, '0')}`, ...fields,
+          requests: [], payments: [], ebms: [], cost_total: 0, ebm_needed: 0, paid_total: 0, ebm_total: 0,
+          status: 'pending', decided_by_name: '', decided_at: null, decide_note: '', done_at: null,
+          updates: [{ at: now, note: 'Job sent for approval', by: nameOf(me) }],
+          cancelled: false, cancelled_at: null, cancelled_by_name: '', cancel_reason: '',
+          created_by: me.user_id, created_by_name: nameOf(me), created_at: now, updated_at: now,
+        });
+        return { ...s, fieldJobs: [job, ...s.fieldJobs] };
+      }
+      if (old.cancelled) throw new OpError('This job was cancelled and cannot be changed.');
+      if (old.status === 'done') throw new OpError('This job is finished and cannot be changed.');
+      const fixer = old.status === 'rejected' && old.created_by === me.user_id;
+      if (!fixer && !can(me.role, 'field_edit')) throw new OpError('Only Admin and Boss can change a job after it is sent.');
+      const money = (q: number, p: number) => Math.round(q * p).toLocaleString('en-US');
+      const diff = [
+        ...lines.flatMap((l) => {
+          const o = old.lines.find((x) => x.id === l.id);
+          if (!o) return [`added ${l.what} ${money(l.qty, l.unit_price)}`];
+          return o.qty !== l.qty || o.unit_price !== l.unit_price ? [`${l.what} ${money(o.qty, o.unit_price)} → ${money(l.qty, l.unit_price)}`] : [];
+        }),
+        ...old.lines.filter((o) => !lines.some((l) => l.id === o.id)).map((o) => `removed ${o.what}`),
+      ];
+      const reason = clean(op.reason, 300);
+      const note = fixer
+        ? `Fixed and sent again${diff.length ? `: ${diff.join('; ')}` : ''}`
+        : diff.length || reason ? `Changed${diff.length ? `: ${diff.join('; ')}` : ''}${reason ? ` · ${reason}` : ''}` : '';
+      const job = withTotals({ ...old, ...fields, status: fixer ? 'pending' : old.status, updates: note ? [...old.updates, { at: now, note, by: nameOf(me) }] : old.updates, updated_at: now });
+      return setField(s, job);
+    }
+
+    case 'fieldDecide': {
+      require(me, 'approve');
+      const old = getField(s, op.job_id, me);
+      if ((op.approve && old.status === 'approved') || (!op.approve && old.status === 'rejected')) return s;
+      if (old.status !== 'pending') throw new OpError('This job is not waiting for approval.');
+      const note = clean(op.note, 300);
+      if (!op.approve && note.length < 3) throw new OpError('Write why the job is sent back.');
+      return setField(s, fieldNote({ ...old, status: op.approve ? 'approved' : 'rejected', decided_by_name: nameOf(me), decided_at: new Date().toISOString(), decide_note: note }, me, `${op.approve ? 'Approved' : 'Sent back'}${note ? `: ${note}` : ''}`));
+    }
+
+    case 'fieldAsk': {
+      const old = getField(s, op.job_id, me);
+      if (old.requests.some((r) => r.id === op.req_id)) return s;
+      if (old.created_by !== me.user_id && !can(me.role, 'field_edit')) throw new OpError('Only the person who made this job, Admin or Boss can ask for money.');
+      if (old.status !== 'approved') throw new OpError('Money can be asked for once the job is approved.');
+      const reason = clean(op.reason, 200);
+      if (!(op.amount > 0)) throw new OpError('Enter the amount.');
+      if (!reason) throw new OpError('Write what the money is for.');
+      const m = fieldMoney(old);
+      const open = round(m.cost - m.paid - m.asked, 2);
+      if (round(op.amount, 2) > open) throw new OpError(`That is more than what is left to pay (${fmtMoney(Math.max(open, 0))}).`);
+      const at = new Date().toISOString();
+      return setField(s, fieldNote({ ...old, requests: [...old.requests, { id: op.req_id, amount: round(op.amount, 2), reason, status: 'waiting', by: nameOf(me), at, payment: null }] }, me, `Money asked: ${fmtMoney(op.amount)} · ${reason}`));
+    }
+
+    case 'fieldAskSet': {
+      require(me, 'field_edit');
+      const old = getField(s, op.job_id, me);
+      const r = old.requests.find((x) => x.id === op.req_id);
+      if (!r) throw new OpError('Request not found.');
+      if (r.status !== 'waiting') throw new OpError(`This request is already ${r.status}.`);
+      if (!op.refuse && !(op.amount > 0)) throw new OpError('Enter the amount.');
+      const note = clean(op.note, 200);
+      if (note.length < 3) throw new OpError('Write the reason for the change.');
+      const requests = old.requests.map((x) => (x.id === r.id ? (op.refuse ? { ...x, status: 'refused' as const, note } : { ...x, amount: round(op.amount, 2), note }) : x));
+      return setField(s, fieldNote({ ...old, requests }, me, `${op.refuse ? `Money asked refused: ${fmtMoney(r.amount)}` : `Money asked changed: ${fmtMoney(r.amount)} → ${fmtMoney(op.amount)}`} · ${note}`));
+    }
+
+    case 'fieldPay': {
+      require(me, 'field_pay');
+      const old = getField(s, op.job_id, me);
+      if (old.payments.some((p) => p.id === op.pay_id)) return s;
+      if (old.status !== 'approved') throw new OpError('Only approved jobs can be paid.');
+      if (!(op.amount > 0)) throw new OpError('Enter the amount paid.');
+      const m = fieldMoney(old);
+      if (round(op.amount, 2) > round(m.cost - m.paid, 2)) throw new OpError(`That is more than what is left to pay (${fmtMoney(m.toPay)}).`);
+      if (!op.date) throw new OpError('Enter the date of the payment.');
+      if (!op.proof.length) throw new OpError('Add the screenshot of the proof of payment.');
+      if (op.proof.length > 5) throw new OpError('Proof files are not valid.');
+      if (op.req_id && old.requests.find((r) => r.id === op.req_id)?.status !== 'waiting') throw new OpError('This money request is not waiting.');
+      const ref = clean(op.ref, 100);
+      const payment = { id: op.pay_id, amount: round(op.amount, 2), method: op.method, ref, date: op.date, proof: [...op.proof], request: op.req_id || null, by: nameOf(me), at: new Date().toISOString() };
+      const requests = old.requests.map((r) => (r.id === op.req_id ? { ...r, status: 'paid' as const, payment: op.pay_id } : r));
+      return setField(s, fieldNote({ ...old, payments: [...old.payments, payment], requests }, me, `Paid ${fmtMoney(op.amount)} to ${old.in_charge} by ${op.method === 'momo' ? 'MoMo' : op.method}${ref ? ` · ref ${ref}` : ''}`));
+    }
+
+    case 'fieldPaySet': {
+      require(me, 'field_edit');
+      const old = getField(s, op.job_id, me);
+      const p = old.payments.find((x) => x.id === op.pay_id);
+      if (!p) throw new OpError('Payment not found.');
+      if (old.status === 'done') throw new OpError('This job is finished and cannot be changed.');
+      if (!(op.amount > 0)) throw new OpError('Enter the amount.');
+      const note = clean(op.note, 200);
+      if (note.length < 3) throw new OpError('Write the reason for the change.');
+      if (p.amount === round(op.amount, 2)) return s;
+      const payments = old.payments.map((x) => (x.id === p.id ? { ...x, amount: round(op.amount, 2), note } : x));
+      return setField(s, fieldNote({ ...old, payments }, me, `Payment changed: ${fmtMoney(p.amount)} → ${fmtMoney(op.amount)} · ${note}`));
+    }
+
+    case 'fieldEbm': {
+      const old = getField(s, op.job_id, me);
+      if (old.ebms.some((e) => e.id === op.ebm_id)) return s;
+      if (old.status !== 'approved') throw new OpError('EBM receipts are added once the job is approved.');
+      const number = clean(op.number, 60);
+      if (!number) throw new OpError('Enter the EBM number.');
+      if (!(op.amount > 0)) throw new OpError('Enter the EBM amount.');
+      if (!op.date) throw new OpError('Enter the EBM date.');
+      if (!op.file) throw new OpError('Add the photo of the EBM.');
+      const ebm = { id: op.ebm_id, number, date: op.date, what: clean(op.what, 200), amount: round(op.amount, 2), file: op.file, by: nameOf(me), by_id: me.user_id, at: new Date().toISOString() };
+      return setField(s, fieldNote({ ...old, ebms: [...old.ebms, ebm] }, me, `EBM ${number} added: ${fmtMoney(op.amount)}`));
+    }
+
+    case 'fieldEbmRemove': {
+      const old = getField(s, op.job_id, me);
+      const e = old.ebms.find((x) => x.id === op.ebm_id);
+      if (!e) return s;
+      if (old.status !== 'approved') throw new OpError('This job is finished and cannot be changed.');
+      if (e.by_id !== me.user_id && !can(me.role, 'field_edit')) throw new OpError('Only the person who added this EBM, Admin or Boss can remove it.');
+      const note = clean(op.note, 200);
+      return setField(s, fieldNote({ ...old, ebms: old.ebms.filter((x) => x.id !== e.id) }, me, `EBM ${e.number} removed${note ? ` · ${note}` : ''}`));
+    }
+
+    case 'fieldDone': {
+      const old = getField(s, op.job_id, me);
+      if (old.status === 'done') return s;
+      if (old.status !== 'approved') throw new OpError('The job must be approved first.');
+      const m = fieldMoney(old);
+      if (m.paid < m.cost) throw new OpError(`Not fully paid yet: ${fmtMoney(m.cost - m.paid)} still to pay.`);
+      if (m.ebm < m.ebmNeeded) throw new OpError(`EBM still missing: ${fmtMoney(m.ebmNeeded - m.ebm)}.`);
+      return setField(s, fieldNote({ ...old, status: 'done', done_at: new Date().toISOString() }, me, 'Finished'));
+    }
+
+    case 'cancelField': {
+      require(me, 'field');
+      const found = s.fieldJobs.find((j) => j.id === op.job_id);
+      if (found?.cancelled) return s;
+      const old = getField(s, op.job_id, me);
+      if (old.status === 'done') throw new OpError('This job is finished and cannot be cancelled.');
+      if (!can(me.role, 'field_edit') && !(old.created_by === me.user_id && (old.status === 'pending' || old.status === 'rejected')))
+        throw new OpError('Only Admin and Boss can cancel an approved job.');
+      const reason = clean(op.reason, 300);
+      if (reason.length < 3) throw new OpError('Write why the job is cancelled.');
+      return setField(s, { ...old, cancelled: true, cancelled_at: new Date().toISOString(), cancelled_by_name: nameOf(me), cancel_reason: reason });
+    }
+
     case 'import': {
       require(me, 'import');
       let next = s;
@@ -427,4 +603,26 @@ export function applyOp(s: Snapshot, op: Op, me: Member): Snapshot {
       return next;
     }
   }
+}
+
+// ---- field jobs ----
+export const fmtMoney = (n: number) => Math.round(n).toLocaleString('en-US');
+function withTotals(j: FieldJob): FieldJob {
+  const m = fieldMoney(j);
+  return { ...j, cost_total: m.cost, ebm_needed: m.ebmNeeded, paid_total: m.paid, ebm_total: m.ebm };
+}
+function getField(s: Snapshot, id: string, me: Member): FieldJob {
+  require(me, 'field');
+  const j = s.fieldJobs.find((x) => x.id === id);
+  if (!j || !(can(me.role, 'field_all') || j.created_by === me.user_id)) throw new OpError('Job not found.');
+  if (j.cancelled) throw new OpError('This job was cancelled and cannot be changed.');
+  return j;
+}
+function fieldNote(j: FieldJob, me: Member, note: string): FieldJob {
+  const at = new Date().toISOString();
+  return { ...j, updates: [...j.updates, { at, note: note.slice(0, 600), by: nameOf(me) }], updated_at: at };
+}
+function setField(s: Snapshot, j: FieldJob): Snapshot {
+  const job = withTotals(j);
+  return { ...s, fieldJobs: s.fieldJobs.map((x) => (x.id === job.id ? job : x)) };
 }

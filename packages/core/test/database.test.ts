@@ -48,14 +48,15 @@ let mesh: string;
 beforeAll(async () => {
   db = new PGlite();
   await db.exec(SHIM);
-  for (const f of ['0001_schema.sql', '0002_functions.sql', '0003_rls.sql', '0004_sqm.sql', '0005_calculator_role.sql', '0006_viewer_calculator_only.sql', '0007_team_and_reverse.sql', '0008_new_users_viewer.sql', '0009_special_jobs.sql', '0010_special_jobs_deleted.sql', '0011_approve_new_members.sql', '0012_catch_up_live.sql', '0013_sales_order_jobs.sql']) await db.exec(migration(f));
+  for (const f of ['0001_schema.sql', '0002_functions.sql', '0003_rls.sql', '0004_sqm.sql', '0005_calculator_role.sql', '0006_viewer_calculator_only.sql', '0007_team_and_reverse.sql', '0008_new_users_viewer.sql', '0009_special_jobs.sql', '0010_special_jobs_deleted.sql', '0011_approve_new_members.sql', '0012_catch_up_live.sql', '0013_sales_order_jobs.sql', '0014_field_jobs.sql']) await db.exec(migration(f));
   await db.exec('grant usage on schema public, auth to authenticated; grant select on all tables in schema public to authenticated;');
-  for (const n of ['amin', 'stella', 'boss', 'mary', 'eric', 'carl']) await signUp(n);
-  for (const n of ['stella', 'boss', 'mary', 'eric', 'carl']) await as('amin', 'select approve_member($1, true)', [users[n]]);
+  for (const n of ['amin', 'stella', 'boss', 'mary', 'eric', 'carl', 'fina']) await signUp(n);
+  for (const n of ['stella', 'boss', 'mary', 'eric', 'carl', 'fina']) await as('amin', 'select approve_member($1, true)', [users[n]]);
   await db.query(`update members set role = 'staff' where user_id = $1`, [users.stella]);
   await db.query(`update members set role = 'boss' where user_id = $1`, [users.boss]);
   await db.query(`update members set role = 'manager' where user_id = $1`, [users.mary]);
   await db.query(`update members set role = 'viewer' where user_id = $1`, [users.eric]);
+  await db.query(`update members set role = 'finance' where user_id = $1`, [users.fina]);
 
   glossy = (await as('mary', `select (upsert_item($1, null, 'Glossy sticker', '1.27x50m', 'Print Media', 'Rolls', 5, '', 10)).id`, [randomUUID()]))[0].id;
   mesh = (await as('mary', `select (upsert_item($1, null, 'Mesh banner', '3.2X50M', 'Flexi Banner', 'Rolls', 0, '', 2)).id`, [randomUUID()]))[0].id;
@@ -420,5 +421,85 @@ describe('sales order jobs', () => {
     await signUp('so_stranger');
     expect((await as('so_stranger', 'select count(*)::int n from so_jobs'))[0].n).toBe(0);
     await expect(as('amin', `update so_jobs set step = 'done'`)).rejects.toThrow(/permission denied/);
+  });
+});
+
+describe('field jobs', () => {
+  const lines = (price = 18000) => [
+    { id: 'a', group: 'item', what: 'Aluminium profile', qty: 4, unit_price: price, ebm: 'needed' },
+    { id: 'b', group: 'pasting', what: 'Backlit film', qty: 4, unit_price: 3000, ebm: 'not_needed' },
+    { id: 'c', group: 'labour', what: '2 fitters', qty: 2, unit_price: 20000, ebm: 'not_needed' },
+  ];
+  const body = (l = lines()) => ({ kind: 'lightbox', client: 'MTN', details: 'Lightbox 2x1', site: 'Kigali', so_number: '', in_charge: 'Jean Claude', in_charge_phone: '078', start_date: '2026-12-22', days: 3, lines: l, files: [] });
+  const save = (who: string, id: string, b: object = body(), reason = '') => as(who, 'select * from save_field_job($1, $2::jsonb, $3)', [id, JSON.stringify(b), reason]);
+  const pay = (who: string, id: string, pid: string, amount: number, req: string | null = null, proof = '["p/1.jpg"]') =>
+    as(who, `select * from field_job_pay($1, $2, $3, $4, 'momo', 'ref 1', current_date, $5::jsonb)`, [id, pid, req, amount, proof]);
+  let job: string;
+
+  it('staff make a job with a number; totals are worked out; only the maker and managers / finance see it', async () => {
+    job = randomUUID();
+    const [r] = await save('stella', job);
+    expect(r.job_no).toMatch(/^FJ-\d{4}-0001$/);
+    expect(r).toMatchObject({ status: 'pending', created_by_name: 'stella' });
+    expect(Number(r.cost_total)).toBe(72000 + 12000 + 40000);
+    expect(Number(r.ebm_needed)).toBe(72000);
+    expect((await as('eric', 'select id from field_jobs')).length).toBe(0);
+    for (const n of ['mary', 'fina', 'boss']) expect((await as(n, 'select id from field_jobs')).length).toBe(1);
+    await expect(save('stella', randomUUID(), { ...body(), in_charge: '' })).rejects.toThrow(/person in charge/);
+  });
+
+  it('only Admin and Boss change a sent job; the change is kept in the history', async () => {
+    await expect(save('stella', job, body(lines(15000)))).rejects.toThrow(/Only Admin and Boss/);
+    await expect(save('mary', job, body(lines(15000)))).rejects.toThrow(/Only Admin and Boss/);
+    const [r] = await save('boss', job, body(lines(15000)), 'market price is lower');
+    expect(Number(r.cost_total)).toBe(60000 + 12000 + 40000);
+    expect(r.updates.at(-1).note).toMatch(/Aluminium profile 72,000 → 60,000 · market price is lower/);
+  });
+
+  it('a job sent back is fixed by its maker and waits again; Finance cannot approve', async () => {
+    await expect(as('fina', `select field_job_decide($1, true, '')`, [job])).rejects.toThrow(/not allowed/);
+    await expect(as('mary', `select field_job_decide($1, false, '')`, [job])).rejects.toThrow(/why/);
+    await as('mary', `select field_job_decide($1, false, 'too expensive')`, [job]);
+    const [r] = await save('stella', job, body(lines(14000)));
+    expect(r.status).toBe('pending');
+    const [a] = await as('mary', `select * from field_job_decide($1, true, '')`, [job]);
+    expect(a).toMatchObject({ status: 'approved', decided_by_name: 'mary' });
+  });
+
+  it('money is asked from the job; Finance pays with proof; Admin / Boss change amounts', async () => {
+    await expect(as('fina', `select field_job_ask($1, 'r1', 50000, 'Advance')`, [job])).rejects.toThrow(/Only the person who made/);
+    await as('stella', `select field_job_ask($1, 'r1', 50000, 'Advance')`, [job]);
+    await expect(as('stella', `select field_job_ask($1, 'r2', 90000, 'Rest')`, [job])).rejects.toThrow(/more than what is left/);
+    await expect(as('mary', `select field_job_ask_set($1, 'r1', 40000, false, 'less')`, [job])).rejects.toThrow(/not allowed/);
+    await as('boss', `select field_job_ask_set($1, 'r1', 40000, false, 'advance is 40k')`, [job]);
+    await expect(pay('stella', job, 'p1', 40000, 'r1')).rejects.toThrow(/not allowed/);
+    await expect(pay('fina', job, 'p1', 40000, 'r1', '[]')).rejects.toThrow(/proof/);
+    const [r] = await pay('fina', job, 'p1', 40000, 'r1');
+    expect(Number(r.paid_total)).toBe(40000);
+    expect(r.requests[0]).toMatchObject({ status: 'paid', payment: 'p1', amount: 40000 });
+    await expect(pay('fina', job, 'p2', 99999)).rejects.toThrow(/more than what is left/);
+    const [c] = await as('boss', `select * from field_job_pay_set($1, 'p1', 45000, 'MoMo fee added')`, [job]);
+    expect(Number(c.paid_total)).toBe(45000);
+  });
+
+  it('finishing needs everything paid and the EBM; EBM is uploaded with number and amount', async () => {
+    await expect(as('stella', 'select field_job_done($1)', [job])).rejects.toThrow(/still to pay/);
+    await pay('fina', job, 'p2', 108000 - 45000);
+    await expect(as('stella', 'select field_job_done($1)', [job])).rejects.toThrow(/EBM still missing: 56,000/);
+    await expect(as('stella', `select field_job_ebm($1, 'e1', '', current_date, 'Profiles', 56000, 'x/e.jpg')`, [job])).rejects.toThrow(/EBM number/);
+    const [e] = await as('stella', `select * from field_job_ebm($1, 'e1', 'EBM 0041', current_date, 'Profiles', 56000, 'x/e.jpg')`, [job]);
+    expect(Number(e.ebm_total)).toBe(56000);
+    const [d] = await as('stella', 'select * from field_job_done($1)', [job]);
+    expect(d.status).toBe('done');
+    await expect(save('boss', job)).rejects.toThrow(/finished/);
+  });
+
+  it('cancelling: the maker before approval, Admin / Boss any time; nobody writes the table directly', async () => {
+    const id = randomUUID();
+    await save('stella', id);
+    await expect(as('stella', `select cancel_field_job($1, '')`, [id])).rejects.toThrow(/why/);
+    const [c] = await as('stella', `select * from cancel_field_job($1, 'client said no')`, [id]);
+    expect(c.cancelled).toBe(true);
+    await expect(as('amin', `update field_jobs set status = 'done'`)).rejects.toThrow(/permission denied/);
   });
 });

@@ -20,8 +20,8 @@ const INK: RGB = [27, 35, 33],
     [89, 37, 84],
   ];
 
-type Logo = { src: string; r: number };
-async function loadLogo(url: string, fallback: number): Promise<Logo> {
+export type Logo = { src: string; r: number };
+export async function loadLogo(url: string, fallback: number): Promise<Logo> {
   try {
     const blob = await (await fetch(url)).blob();
     const src = await new Promise<string>((ok, no) => {

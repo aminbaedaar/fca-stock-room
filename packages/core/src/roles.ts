@@ -7,6 +7,10 @@ export type Permission =
   | 'calculator' // use the job calculator
   | 'special' // enter complimentary / no-sales-order jobs (own jobs only)
   | 'approve_special' // approve them, tick invoiced, weekly PDF
+  | 'field' // make field jobs, ask for money, upload EBM (own jobs)
+  | 'field_all' // see every field job and its money
+  | 'field_edit' // change prices, payments and money asked after a job is sent
+  | 'field_pay' // pay field jobs (with proof), monthly field jobs report
   | 'request'
   | 'stock' // stock in / stock out
   | 'adjust' // manual adjustments
@@ -21,9 +25,13 @@ export type Permission =
 
 const TABLE: Record<Permission, Role[]> = {
   view: ['admin', 'boss', 'manager', 'staff'],
-  calculator: ['admin', 'boss', 'manager', 'staff', 'viewer'],
-  special: ['admin', 'boss', 'manager', 'staff', 'viewer'],
+  calculator: ['admin', 'boss', 'manager', 'staff', 'viewer', 'finance'],
+  special: ['admin', 'boss', 'manager', 'staff', 'viewer', 'finance'],
   approve_special: ['admin', 'boss'],
+  field: ['admin', 'boss', 'manager', 'staff', 'viewer', 'finance'],
+  field_all: ['admin', 'boss', 'manager', 'finance'],
+  field_edit: ['admin', 'boss'],
+  field_pay: ['admin', 'boss', 'finance'],
   request: ['admin', 'boss', 'manager', 'staff'],
   stock: ['admin', 'boss', 'manager', 'staff'],
   adjust: ['admin', 'boss', 'manager'],
@@ -45,6 +53,7 @@ export const ROLE_LABELS: Record<Role, string> = {
   admin: 'Admin',
   boss: 'Boss',
   manager: 'Manager',
+  finance: 'Finance',
   staff: 'Staff',
   viewer: 'Viewer',
 };
@@ -54,6 +63,7 @@ export const ROLE_HELP: Record<Role, string> = {
   admin: 'Everything, including roles, import and reversing movements',
   boss: 'Same as Manager, plus approves complimentary / no sales order jobs',
   manager: 'Runs the stock: items, approvals, stock take',
+  finance: 'Pays field jobs (with proof), sees all field jobs and their money, monthly report',
   staff: 'Stock in and out, requests, job calculator',
   viewer: 'Only the job calculator and their own complimentary / no sales order jobs',
 };
@@ -63,6 +73,10 @@ export const PERMISSION_ROWS: { label: string; perm: Permission }[] = [
   { label: 'Use the job calculator (SQM & wastage, PDF report)', perm: 'calculator' },
   { label: 'Enter complimentary / no sales order jobs (own jobs)', perm: 'special' },
   { label: 'Approve those jobs, tick invoiced, weekly PDF', perm: 'approve_special' },
+  { label: 'Make field jobs, ask for money, upload EBM (own jobs)', perm: 'field' },
+  { label: 'See all field jobs and their money', perm: 'field_all' },
+  { label: 'Pay field jobs with proof, monthly field report', perm: 'field_pay' },
+  { label: 'Change field job prices and payments', perm: 'field_edit' },
   { label: 'See stock, movements, dashboard, AI assistant', perm: 'view' },
   { label: 'Request material for a job', perm: 'request' },
   { label: 'Stock in / stock out', perm: 'stock' },

@@ -7,7 +7,7 @@ export type Category = (typeof CATEGORIES)[number];
 export const UNITS = ['Rolls', 'Sheets', 'Pcs', 'Boxes', 'Bags', 'Litres', 'Metres'] as const;
 export type Unit = (typeof UNITS)[number];
 
-export const ROLES = ['admin', 'boss', 'manager', 'staff', 'viewer'] as const;
+export const ROLES = ['admin', 'boss', 'manager', 'finance', 'staff', 'viewer'] as const;
 export type Role = (typeof ROLES)[number];
 
 export type MoveType = 'in' | 'out' | 'adjust' | 'count' | 'created' | 'removed' | 'edit' | 'void';
@@ -166,6 +166,70 @@ export interface SoJob {
 /** The steps a job goes through (without the sample steps when it goes straight to printing). */
 export function soSteps(sample: boolean): SoStep[] {
   return (Object.keys(SO_STEPS) as SoStep[]).filter((s) => sample || (s !== 'sample' && s !== 'sample_ok'));
+}
+
+export const FIELD_KINDS = {
+  lightbox: 'Lightbox',
+  banner_frame: 'Banner frame',
+  '3d': '3D letters / signage',
+  pasting: 'Pasting',
+  other: 'Other',
+} as const;
+export type FieldKind = keyof typeof FIELD_KINDS;
+export const FIELD_GROUPS = { item: 'Items', pasting: 'Pasting', labour: 'Labour', transport: 'Transport' } as const;
+export type FieldGroup = keyof typeof FIELD_GROUPS;
+export const PAY_METHODS = { momo: 'MoMo', cash: 'Cash', bank: 'Bank' } as const;
+export type PayMethod = keyof typeof PAY_METHODS;
+/** One cost line: for pasting, qty is the sqm and unit_price the price per sqm; for labour, qty is days. */
+export interface FieldLine { id: string; group: FieldGroup; what: string; qty: number; unit_price: number; ebm: 'needed' | 'not_needed' }
+export interface FieldRequest { id: string; amount: number; reason: string; status: 'waiting' | 'paid' | 'refused'; by: string; at: string; payment: string | null; note?: string }
+export interface FieldPayment { id: string; amount: number; method: PayMethod; ref: string; date: string; proof: string[]; request: string | null; by: string; at: string; note?: string }
+export interface FieldEbm { id: string; number: string; date: string; what: string; amount: number; file: string; by: string; by_id: string | null; at: string }
+export interface FieldJob {
+  id: string;
+  job_no: string;
+  kind: FieldKind;
+  client: string;
+  details: string;
+  site: string;
+  so_number: string;
+  in_charge: string;
+  in_charge_phone: string;
+  start_date: string;
+  days: number;
+  lines: FieldLine[];
+  files: string[];
+  requests: FieldRequest[];
+  payments: FieldPayment[];
+  ebms: FieldEbm[];
+  cost_total: number;
+  ebm_needed: number;
+  paid_total: number;
+  ebm_total: number;
+  status: 'pending' | 'rejected' | 'approved' | 'done';
+  decided_by_name: string;
+  decided_at: string | null;
+  decide_note: string;
+  done_at: string | null;
+  updates: { at: string; note: string; by: string }[];
+  cancelled: boolean;
+  cancelled_at: string | null;
+  cancelled_by_name: string;
+  cancel_reason: string;
+  created_by: string | null;
+  created_by_name: string;
+  created_at: string;
+  updated_at: string;
+}
+const r2 = (n: number) => Math.round(n * 100) / 100;
+/** The money of a field job: what is left to pay and the EBM still to collect. */
+export function fieldMoney(j: Pick<FieldJob, 'lines' | 'payments' | 'ebms' | 'requests'>) {
+  const cost = r2(j.lines.reduce((t, l) => t + l.qty * l.unit_price, 0));
+  const ebmNeeded = r2(j.lines.filter((l) => l.ebm === 'needed').reduce((t, l) => t + l.qty * l.unit_price, 0));
+  const paid = r2(j.payments.reduce((t, p) => t + p.amount, 0));
+  const ebm = r2(j.ebms.reduce((t, e) => t + e.amount, 0));
+  const asked = r2(j.requests.filter((q) => q.status === 'waiting').reduce((t, q) => t + q.amount, 0));
+  return { cost, ebmNeeded, paid, ebm, asked, toPay: Math.max(0, r2(cost - paid)), ebmLeft: Math.max(0, r2(ebmNeeded - ebm)) };
 }
 
 export interface SpecialJob {

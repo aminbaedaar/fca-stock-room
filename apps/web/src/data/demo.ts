@@ -12,7 +12,7 @@ import { localAssistant } from './localAssistant';
 const KEY = 'fca.demo.v1';
 const USER_KEY = 'fca.demo.user';
 
-const DEMO_MEMBERS: Member[] = (['admin', 'boss', 'manager', 'staff', 'viewer'] as Role[]).map((role) => ({
+const DEMO_MEMBERS: Member[] = (['admin', 'boss', 'manager', 'finance', 'staff', 'viewer'] as Role[]).map((role) => ({
   user_id: `demo-${role}`,
   name: `Demo ${ROLE_LABELS[role]}`,
   email: `${role}@demo.fca`,
@@ -30,13 +30,17 @@ function initial(): Snapshot {
     created_at: now,
     updated_at: now,
   })) as Item[];
-  return { items, moves: [], requests: [], reports: [], members: DEMO_MEMBERS, sqmMaterials: FCA_SQM_MATERIALS, specialJobs: [], soJobs: [] };
+  return { items, moves: [], requests: [], reports: [], members: DEMO_MEMBERS, sqmMaterials: FCA_SQM_MATERIALS, specialJobs: [], soJobs: [], fieldJobs: [] };
 }
 
 function read(): Snapshot {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) return { sqmMaterials: FCA_SQM_MATERIALS, specialJobs: [], soJobs: [], ...JSON.parse(raw) };
+    if (raw) {
+      const snap: Snapshot = { sqmMaterials: FCA_SQM_MATERIALS, specialJobs: [], soJobs: [], fieldJobs: [], ...JSON.parse(raw) };
+      // demo roles added later (Finance) join older saved demos
+      return { ...snap, members: [...snap.members, ...DEMO_MEMBERS.filter((d) => !snap.members.some((m) => m.user_id === d.user_id))] };
+    }
   } catch {
     /* fall through */
   }

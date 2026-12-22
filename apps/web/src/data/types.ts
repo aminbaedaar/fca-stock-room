@@ -1,4 +1,4 @@
-import type { Category, Count, Item, Member, Move, Report, Role, SoJob, SoStep, SoTask, SpecialJob, SpecialKind, SpecialLine, SpecialStage, SqmMaterial, StockRequest, Unit } from '@fca/core';
+import type { Category, Count, FieldJob, FieldKind, FieldLine, Item, Member, Move, PayMethod, Report, Role, SoJob, SoStep, SoTask, SpecialJob, SpecialKind, SpecialLine, SpecialStage, SqmMaterial, StockRequest, Unit } from '@fca/core';
 
 export interface Snapshot {
   items: Item[];
@@ -9,9 +9,10 @@ export interface Snapshot {
   sqmMaterials: SqmMaterial[]; // job calculator materials
   specialJobs: SpecialJob[]; // complimentary / no sales order jobs, newest first
   soJobs: SoJob[]; // sales order jobs, newest first
+  fieldJobs: FieldJob[]; // field jobs (outsourced), newest first
 }
 
-export const emptySnapshot = (): Snapshot => ({ items: [], moves: [], requests: [], reports: [], members: [], sqmMaterials: [], specialJobs: [], soJobs: [] });
+export const emptySnapshot = (): Snapshot => ({ items: [], moves: [], requests: [], reports: [], members: [], sqmMaterials: [], specialJobs: [], soJobs: [], fieldJobs: [] });
 
 export interface ItemFields {
   name: string;
@@ -49,7 +50,31 @@ export type Op =
   | { kind: 'saveSo'; id: string; job_id: string; fields: SoFields }
   | { kind: 'soStep'; id: string; job_id: string; step: SoStep; note: string; delivery_note: string; at: string }
   | { kind: 'soTask'; id: string; job_id: string; task: SoTask; done: boolean }
-  | { kind: 'cancelSo'; id: string; job_id: string; reason: string };
+  | { kind: 'cancelSo'; id: string; job_id: string; reason: string }
+  | { kind: 'saveField'; id: string; job_id: string; job: FieldFields; reason: string }
+  | { kind: 'fieldDecide'; id: string; job_id: string; approve: boolean; note: string }
+  | { kind: 'fieldAsk'; id: string; job_id: string; req_id: string; amount: number; reason: string }
+  | { kind: 'fieldAskSet'; id: string; job_id: string; req_id: string; amount: number; refuse: boolean; note: string }
+  | { kind: 'fieldPay'; id: string; job_id: string; pay_id: string; req_id: string | null; amount: number; method: PayMethod; ref: string; date: string; proof: string[] }
+  | { kind: 'fieldPaySet'; id: string; job_id: string; pay_id: string; amount: number; note: string }
+  | { kind: 'fieldEbm'; id: string; job_id: string; ebm_id: string; number: string; date: string; what: string; amount: number; file: string }
+  | { kind: 'fieldEbmRemove'; id: string; job_id: string; ebm_id: string; note: string }
+  | { kind: 'fieldDone'; id: string; job_id: string }
+  | { kind: 'cancelField'; id: string; job_id: string; reason: string };
+
+export interface FieldFields {
+  kind: FieldKind;
+  client: string;
+  details: string;
+  site: string;
+  so_number: string;
+  in_charge: string;
+  in_charge_phone: string;
+  start_date: string;
+  days: number;
+  lines: FieldLine[];
+  files: string[];
+}
 
 export interface SoFields {
   so_number: string;

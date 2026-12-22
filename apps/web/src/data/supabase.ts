@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { FCA_SQM_MATERIALS, type Count, type Item, type Member, type Move, type Report, type SoJob, type SpecialJob, type SqmMaterial, type StockRequest } from '@fca/core';
+import { FCA_SQM_MATERIALS, type Count, type FieldJob, type Item, type Member, type Move, type Report, type SoJob, type SpecialJob, type SqmMaterial, type StockRequest } from '@fca/core';
 import { ServerError, type Backend } from './backend';
 import type { Op, Snapshot } from './types';
 import { localAssistant } from './localAssistant';
@@ -18,6 +18,15 @@ function sb(): SupabaseClient {
 }
 
 const num = (v: unknown) => (v == null ? 0 : Number(v));
+const fixField = (j: FieldJob): FieldJob => ({
+  ...j,
+  days: num(j.days), cost_total: num(j.cost_total), ebm_needed: num(j.ebm_needed), paid_total: num(j.paid_total), ebm_total: num(j.ebm_total),
+  lines: (j.lines ?? []).map((l) => ({ ...l, qty: num(l.qty), unit_price: num(l.unit_price) })),
+  requests: (j.requests ?? []).map((r) => ({ ...r, amount: num(r.amount) })),
+  payments: (j.payments ?? []).map((p) => ({ ...p, amount: num(p.amount), proof: p.proof ?? [] })),
+  ebms: (j.ebms ?? []).map((e) => ({ ...e, amount: num(e.amount) })),
+  files: j.files ?? [], updates: j.updates ?? [],
+});
 const ME_KEY = 'fca.me.v1';
 /** 'claude' uses the ai-assistant server function (needs ANTHROPIC_API_KEY); anything else is the free built-in assistant. */
 const aiMode = (import.meta.env.VITE_AI_MODE as string | undefined) ?? 'basic';
@@ -103,7 +112,7 @@ export const supabaseBackend: Backend = {
 
   async load() {
     const since = new Date(Date.now() - 400 * 86_400_000).toISOString().slice(0, 10);
-    const [items, counts, moves, requests, reports, members, sqm, special, so] = await Promise.all([
+    const [items, counts, moves, requests, reports, members, sqm, special, so, field] = await Promise.all([
       all<Item>((a, b) => sb().from('items').select('*').order('sort').range(a, b)),
       all<Count & { item_id: string }>((a, b) => sb().from('counts').select('*').gte('date', since).order('date').range(a, b)),
       all<Move>((a, b) => sb().from('moves').select('*').order('at', { ascending: false }).range(a, b), 5000),
@@ -116,6 +125,8 @@ export const supabaseBackend: Backend = {
       all<SpecialJob>((a, b) => sb().from('special_jobs').select('*').order('job_date', { ascending: false }).order('created_at', { ascending: false }).range(a, b), 5000).catch(() => [] as SpecialJob[]),
       // Until 0013_sales_order_jobs.sql is run, there are none.
       all<SoJob>((a, b) => sb().from('so_jobs').select('*').order('created_at', { ascending: false }).range(a, b), 5000).catch(() => [] as SoJob[]),
+      // Until 0014_field_jobs.sql is run, there are none.
+      all<FieldJob>((a, b) => sb().from('field_jobs').select('*').order('created_at', { ascending: false }).range(a, b), 5000).catch(() => [] as FieldJob[]),
     ]);
     const byItem = new Map<string, Count[]>();
     for (const c of counts) {
@@ -132,6 +143,7 @@ export const supabaseBackend: Backend = {
       sqmMaterials: sqm.map((m) => ({ ...m, width: num(m.width), length: num(m.length), bleed: num(m.bleed), overlap: num(m.overlap) })),
       specialJobs: special.map((j) => ({ ...j, sqm: num(j.sqm), lines: (j.lines ?? []).map((l) => ({ ...l, width_cm: num(l.width_cm), height_cm: num(l.height_cm), qty: num(l.qty) })), updates: j.updates ?? [], photos: j.photos ?? [] })),
       soJobs: so.map((j) => ({ ...j, tasks: j.tasks ?? [], files: j.files ?? [], updates: j.updates ?? [] })),
+      fieldJobs: field.map(fixField),
     } satisfies Snapshot;
   },
 
@@ -194,6 +206,26 @@ export const supabaseBackend: Backend = {
         return rpc('so_job_task', { p_job: op.job_id, p_task: op.task, p_done: op.done });
       case 'cancelSo':
         return rpc('cancel_so_job', { p_job: op.job_id, p_reason: op.reason });
+      case 'saveField':
+        return rpc('save_field_job', { p_id: op.job_id, p_job: op.job, p_reason: op.reason });
+      case 'fieldDecide':
+        return rpc('field_job_decide', { p_job: op.job_id, p_approve: op.approve, p_note: op.note });
+      case 'fieldAsk':
+        return rpc('field_job_ask', { p_job: op.job_id, p_req: op.req_id, p_amount: op.amount, p_reason: op.reason });
+      case 'fieldAskSet':
+        return rpc('field_job_ask_set', { p_job: op.job_id, p_req: op.req_id, p_amount: op.amount, p_refuse: op.refuse, p_note: op.note });
+      case 'fieldPay':
+        return rpc('field_job_pay', { p_job: op.job_id, p_pay: op.pay_id, p_req: op.req_id, p_amount: op.amount, p_method: op.method, p_ref: op.ref, p_date: op.date, p_proof: op.proof });
+      case 'fieldPaySet':
+        return rpc('field_job_pay_set', { p_job: op.job_id, p_pay: op.pay_id, p_amount: op.amount, p_note: op.note });
+      case 'fieldEbm':
+        return rpc('field_job_ebm', { p_job: op.job_id, p_ebm: op.ebm_id, p_number: op.number, p_date: op.date, p_what: op.what, p_amount: op.amount, p_file: op.file });
+      case 'fieldEbmRemove':
+        return rpc('field_job_ebm_remove', { p_job: op.job_id, p_ebm: op.ebm_id, p_note: op.note });
+      case 'fieldDone':
+        return rpc('field_job_done', { p_job: op.job_id });
+      case 'cancelField':
+        return rpc('cancel_field_job', { p_job: op.job_id, p_reason: op.reason });
     }
   },
 

@@ -4,8 +4,8 @@ import { can, PERMISSION_TABLE, type Permission } from '../src/roles.ts';
 import { ROLES } from '../src/types.ts';
 
 describe('permissions', () => {
-  it('everyone except Viewers can see stock', () => {
-    for (const r of ROLES) expect(can(r, 'view')).toBe(r !== 'viewer');
+  it('everyone except Viewers and Finance can see stock', () => {
+    for (const r of ROLES) expect(can(r, 'view')).toBe(r !== 'viewer' && r !== 'finance');
   });
 
   it('everyone can use the job calculator', () => {
@@ -13,7 +13,7 @@ describe('permissions', () => {
   });
 
   it('Viewers can use the calculator and enter their own special jobs, nothing else', () => {
-    for (const p of Object.keys(PERMISSION_TABLE) as Permission[]) expect(can('viewer', p), p).toBe(p === 'calculator' || p === 'special');
+    for (const p of Object.keys(PERMISSION_TABLE) as Permission[]) expect(can('viewer', p), p).toBe(p === 'calculator' || p === 'special' || p === 'field');
   });
 
   it('staff can request and do stock in/out, but not edit items, approve or reverse', () => {
@@ -24,7 +24,7 @@ describe('permissions', () => {
   });
 
   it('boss has the same rights as manager, plus approving special jobs', () => {
-    for (const p of Object.keys(PERMISSION_TABLE) as Permission[]) if (p !== 'approve_special') expect(can('boss', p), p).toBe(can('manager', p));
+    for (const p of Object.keys(PERMISSION_TABLE) as Permission[]) if (!['approve_special', 'field_edit', 'field_pay'].includes(p)) expect(can('boss', p), p).toBe(can('manager', p));
   });
 
   it('only the Boss and Admin approve complimentary / no sales order jobs; everyone can enter one', () => {
@@ -32,6 +32,12 @@ describe('permissions', () => {
       expect(can(r, 'approve_special'), r).toBe(r === 'admin' || r === 'boss');
       expect(can(r, 'special'), r).toBe(true);
     }
+  });
+
+  it('Finance pays and sees field jobs only; only Admin and Boss change them', () => {
+    for (const p of Object.keys(PERMISSION_TABLE) as Permission[])
+      expect(can('finance', p), p).toBe(['calculator', 'special', 'field', 'field_all', 'field_pay'].includes(p));
+    for (const r of ROLES) expect(can(r, 'field_edit'), r).toBe(r === 'admin' || r === 'boss');
   });
 
   it('managers and bosses can reverse movements', () => {
@@ -49,7 +55,7 @@ describe('permissions', () => {
 
   it('the database function fca_can uses the same table', () => {
     // the newest migration that redefines fca_can
-    const sql = readFileSync(new URL('../../../supabase/migrations/0009_special_jobs.sql', import.meta.url), 'utf8');
+    const sql = readFileSync(new URL('../../../supabase/migrations/0014_field_jobs.sql', import.meta.url), 'utf8');
     const block = /-- PERMISSIONS START([\s\S]*?)-- PERMISSIONS END/.exec(sql)?.[1] ?? '';
     for (const [perm, roles] of Object.entries(PERMISSION_TABLE)) {
       const m = new RegExp(`when '${perm}' then array\\[([^\\]]*)\\]`).exec(block);
