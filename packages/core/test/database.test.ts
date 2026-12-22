@@ -48,7 +48,7 @@ let mesh: string;
 beforeAll(async () => {
   db = new PGlite();
   await db.exec(SHIM);
-  for (const f of ['0001_schema.sql', '0002_functions.sql', '0003_rls.sql', '0004_sqm.sql', '0005_calculator_role.sql', '0006_viewer_calculator_only.sql', '0007_team_and_reverse.sql', '0008_new_users_viewer.sql', '0009_special_jobs.sql', '0010_special_jobs_deleted.sql', '0011_approve_new_members.sql', '0012_catch_up_live.sql', '0013_sales_order_jobs.sql', '0014_field_jobs.sql', '0015_stock_purchases.sql', '0016_field_job_types.sql']) await db.exec(migration(f));
+  for (const f of ['0001_schema.sql', '0002_functions.sql', '0003_rls.sql', '0004_sqm.sql', '0005_calculator_role.sql', '0006_viewer_calculator_only.sql', '0007_team_and_reverse.sql', '0008_new_users_viewer.sql', '0009_special_jobs.sql', '0010_special_jobs_deleted.sql', '0011_approve_new_members.sql', '0012_catch_up_live.sql', '0013_sales_order_jobs.sql', '0014_field_jobs.sql', '0015_stock_purchases.sql', '0016_field_job_types.sql', '0017_field_job_pieces.sql']) await db.exec(migration(f));
   await db.exec('grant usage on schema public, auth to authenticated; grant select on all tables in schema public to authenticated;');
   for (const n of ['amin', 'stella', 'boss', 'mary', 'eric', 'carl', 'fina']) await signUp(n);
   for (const n of ['stella', 'boss', 'mary', 'eric', 'carl', 'fina']) await as('amin', 'select approve_member($1, true)', [users[n]]);
@@ -430,7 +430,7 @@ describe('field jobs', () => {
     { id: 'b', group: 'pasting', what: 'Backlit film', qty: 4, unit_price: 3000, ebm: 'not_needed' },
     { id: 'c', group: 'labour', what: '2 fitters', qty: 2, unit_price: 20000, ebm: 'not_needed' },
   ];
-  const body = (l = lines()) => ({ kind: 'lightbox', client: 'MTN', details: 'Lightbox 2x1', site: 'Kigali', so_number: '', in_charge: 'Jean Claude', in_charge_phone: '078', start_date: '2026-12-22', days: 3, lines: l, files: [] });
+  const body = (l: object[] = lines()) => ({ kind: 'lightbox', client: 'MTN', details: 'Lightbox 2x1', site: 'Kigali', so_number: '', in_charge: 'Jean Claude', in_charge_phone: '078', start_date: '2026-12-22', days: 3, lines: l, files: [] });
   const save = (who: string, id: string, b: object = body(), reason = '') => as(who, 'select * from save_field_job($1, $2::jsonb, $3)', [id, JSON.stringify(b), reason]);
   const pay = (who: string, id: string, pid: string, amount: number, req: string | null = null, proof = '["p/1.jpg"]') =>
     as(who, `select * from field_job_pay($1, $2, $3, $4, 'momo', 'ref 1', current_date, $5::jsonb)`, [id, pid, req, amount, proof]);
@@ -446,6 +446,32 @@ describe('field jobs', () => {
     expect((await as('eric', 'select id from field_jobs')).length).toBe(0);
     for (const n of ['mary', 'fina', 'boss']) expect((await as(n, 'select id from field_jobs')).length).toBe(1);
     await expect(save('stella', randomUUID(), { ...body(), in_charge: '' })).rejects.toThrow(/person in charge/);
+  });
+
+  it('a job is made of pieces; each line points to its piece or to the whole job', async () => {
+    const pieces = [
+      { id: 'p1', kind: 'lightbox', size: '2 m x 1 m', qty: 1 },
+      { id: 'p2', kind: 'banner_frame', size: '3 m x 2 m', qty: 1 },
+      { id: 'p3', kind: 'banner_frame', size: '5 m x 1 m', qty: 2 },
+    ];
+    const l = [
+      { id: 'a', group: 'item', what: 'Aluminium profile', qty: 4, unit_price: 18000, ebm: 'needed', piece: 'p1' },
+      { id: 'b', group: 'item', what: 'Square tube', qty: 6, unit_price: 12000, ebm: 'needed', piece: 'p2' },
+      { id: 'c', group: 'item', what: 'Square tube', qty: 8, unit_price: 12000, ebm: 'needed', piece: 'p3' },
+      { id: 'd', group: 'transport', what: 'Truck', qty: 1, unit_price: 30000, ebm: 'not_needed' },
+    ];
+    const id = randomUUID();
+    const [r] = await save('stella', id, { ...body(l), kind: 'other', pieces });
+    expect(r.kind).toBe('lightbox,banner_frame');
+    expect(r.pieces).toHaveLength(3);
+    expect(r.lines.find((x: { id: string }) => x.id === 'c').piece).toBe('p3');
+    expect(r.lines.find((x: { id: string }) => x.id === 'd').piece).toBeUndefined();
+    expect(Number(r.cost_total)).toBe(72000 + 72000 + 96000 + 30000);
+    await expect(save('stella', randomUUID(), { ...body([{ ...l[0], piece: 'nope' }]), pieces })).rejects.toThrow(/Lines are not valid/);
+    await expect(save('stella', randomUUID(), { ...body(l), pieces: [...pieces, { id: 'p4', kind: 'rocket', size: '', qty: 1 }] })).rejects.toThrow(/type of every piece/);
+    const [e] = await save('boss', id, { ...body(l.slice(0, 2)), pieces: pieces.slice(0, 2) }, 'one frame less');
+    expect(e.updates.at(-1).note).toMatch(/removed piece Banner frame 5 m x 1 m x 2/);
+    await db.exec(`delete from field_jobs where id <> '${job}'`);
   });
 
   it('a job can be several types at once; repeats are dropped and the order is fixed', async () => {

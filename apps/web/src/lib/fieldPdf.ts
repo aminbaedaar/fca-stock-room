@@ -1,7 +1,7 @@
 // PDFs for field jobs: the contract-style job sheet for the person in charge to sign,
 // and the monthly summary for Admin, Boss and Finance. Same First Choice look as the other reports.
 
-import { fieldMoney, FIELD_GROUPS, fieldKindLabel, PAY_METHODS, purchaseMoney, sqmDate, type FieldJob, type Purchase } from '@fca/core';
+import { fieldMoney, FIELD_GROUPS, fieldJobLabel, fieldLinesByPiece, fieldPieceName, PAY_METHODS, purchaseMoney, sqmDate, type FieldJob, type Purchase } from '@fca/core';
 import { loadLogo, type Logo } from './specialPdf';
 
 type RGB = [number, number, number];
@@ -115,7 +115,7 @@ export async function buildFieldContract(j: FieldJob, madeBy: string, photoUrl: 
     margin: { left: M, right: M },
     body: [
       ['Client', j.client],
-      ['Type of job', fieldKindLabel(j.kind)],
+      ['Type of job', fieldJobLabel(j)],
       ['Person in charge', `${j.in_charge}${j.in_charge_phone ? ` · ${j.in_charge_phone}` : ''}`],
       ['Made by (FCA)', j.created_by_name],
       ['Days of the job', `${j.days} day${j.days > 1 ? 's' : ''} · ${sqmDate(j.start_date)}${j.days > 1 ? ` to ${sqmDate(endDay(j))}` : ''}`],
@@ -135,7 +135,16 @@ export async function buildFieldContract(j: FieldJob, madeBy: string, photoUrl: 
     margin: { left: M, right: M },
     head: [['#', 'Line', 'Qty / sqm / days', 'Price', 'Total', 'EBM']],
     body: [
-      ...j.lines.map((l, i) => [String(i + 1), `${FIELD_GROUPS[l.group]}: ${l.what}`, `${l.qty}${l.group === 'pasting' ? ' sqm' : ''}`, rwf(l.unit_price), rwf(l.qty * l.unit_price), l.ebm === 'needed' ? 'Needed' : '–']),
+      ...(() => {
+        const row = (l: FieldJob['lines'][number], i: number) => [String(i + 1), `${FIELD_GROUPS[l.group]}: ${l.what}`, `${l.qty}${l.group === 'pasting' ? ' sqm' : ''}`, rwf(l.unit_price), rwf(l.qty * l.unit_price), l.ebm === 'needed' ? 'Needed' : '–'];
+        if (!(j.pieces ?? []).length) return j.lines.map(row);
+        let i = 0;
+        const shade = { fillColor: [238, 240, 244] as [number, number, number], fontStyle: 'bold' as const };
+        return fieldLinesByPiece(j).flatMap((part, n) => [
+          [{ content: part.piece ? `Piece ${n + 1}: ${fieldPieceName(part.piece)}` : 'For the whole job', colSpan: 4, styles: shade }, { content: rwf(part.total), styles: { ...shade, halign: 'right' as const } }, { content: '', styles: shade }],
+          ...part.lines.map((l) => row(l, i++)),
+        ]);
+      })(),
       [{ content: 'Total (RWF)', colSpan: 4, styles: { fontStyle: 'bold' } }, { content: rwf(m.cost), styles: { fontStyle: 'bold', halign: 'right' } }, ''],
     ],
     columnStyles: { 0: { cellWidth: 8, textColor: MUT }, 2: { halign: 'right', cellWidth: 26 }, 3: { halign: 'right', cellWidth: 24 }, 4: { halign: 'right', cellWidth: 26 }, 5: { cellWidth: 16 } },
@@ -309,7 +318,7 @@ export async function buildFieldMonthly(all: FieldJob[], month: string, madeBy: 
     body: ofMonth.length
       ? ofMonth.map((j) => {
           const m = fieldMoney(j);
-          return [j.job_no, sqmDate(j.start_date), `${j.client} · ${fieldKindLabel(j.kind)}`, j.in_charge, j.created_by_name, st(j), rwf(m.cost), rwf(m.paid), j.cancelled ? '–' : rwf(m.toPay), j.cancelled ? '–' : rwf(m.ebmLeft)];
+          return [j.job_no, sqmDate(j.start_date), `${j.client} · ${fieldJobLabel(j)}`, j.in_charge, j.created_by_name, st(j), rwf(m.cost), rwf(m.paid), j.cancelled ? '–' : rwf(m.toPay), j.cancelled ? '–' : rwf(m.ebmLeft)];
         })
       : [[{ content: 'No field jobs this month.', colSpan: 10, styles: { textColor: MUT } }]],
     columnStyles: { 0: { fontStyle: 'bold' }, 6: { halign: 'right' }, 7: { halign: 'right' }, 8: { halign: 'right' }, 9: { halign: 'right' } },

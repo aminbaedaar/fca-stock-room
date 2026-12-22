@@ -481,3 +481,12 @@ a.sj-thumb { text-decoration: none; }
   .fj-lines .hide-sm { display: none; }
   .fj-lines .show-sm { display: block; font-size: 11px; }
 }
+
+/* Field job pieces (lightbox, banner frame 3 m x 2 m, …) each with its own lines */
+.fj-piece { border: 1px solid var(--border); border-radius: 10px; padding: 10px; margin: 0 0 10px; background: var(--surface); }
+.fj-piece-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+.fj-piece-head .grow { flex: 1 1 140px; min-width: 0; }
+.fj-pqty { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.fj-piece-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+.fj-adds { display: flex; gap: 4px; flex-wrap: wrap; }
+.fj-piece-row td { background: color-mix(in srgb, var(--text) 6%, transparent); }

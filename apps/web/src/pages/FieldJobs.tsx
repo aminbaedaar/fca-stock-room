@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState, type ClipboardEvent } from 'react';
+import { Fragment, useEffect, useMemo, useState, type ClipboardEvent } from 'react';
 import {
-  can, fieldMoney, FIELD_GROUPS, FIELD_KINDS, fieldKindLabel, fieldKinds, fieldKindValue, fmtDateTime, kigaliDay, PAY_METHODS, sqmDate,
-  type FieldGroup, type FieldJob, type FieldKind, type FieldLine, type PayMethod,
+  can, fieldMoney, FIELD_GROUPS, FIELD_KINDS, fieldJobLabel, fieldKinds, fieldKindValue, fieldLinesByPiece, fieldPieceName, fmtDateTime, kigaliDay, PAY_METHODS, sqmDate,
+  type FieldGroup, type FieldJob, type FieldKind, type FieldLine, type FieldPiece, type PayMethod,
 } from '@fca/core';
 import { backend, newId, useStore } from '../data/store';
 import { fmtMoney } from '../data/engine';
@@ -51,7 +51,7 @@ export function FieldJobs() {
   const jobs = data.fieldJobs;
   const q = search.trim().toLowerCase();
   const found = useMemo(
-    () => (q ? jobs.filter((j) => [j.job_no, j.client, j.in_charge, j.created_by_name, j.so_number, j.site, j.details, fieldKindLabel(j.kind)].some((t) => t.toLowerCase().includes(q))) : jobs),
+    () => (q ? jobs.filter((j) => [j.job_no, j.client, j.in_charge, j.created_by_name, j.so_number, j.site, j.details, fieldJobLabel(j), ...(j.pieces ?? []).map(fieldPieceName)].some((t) => t.toLowerCase().includes(q))) : jobs),
     [jobs, q],
   );
   if (!me) return null;
@@ -196,7 +196,7 @@ function JobCard({ j, open }: { j: FieldJob; open: Open }) {
       )}
       <div className="sj-top">
         <span className="pill so-no">{j.job_no}</span>
-        <span className="pill">{fieldKindLabel(j.kind)}</span>
+        <span className="pill">{fieldJobLabel(j)}</span>
         <span className={`pill ${STATUS[j.status][1]}`}>{STATUS[j.status][0]}</span>
         {approved && m.toPay > 0 && <span className="pill rejected">To pay {money(m.toPay)}</span>}
         {approved && m.ebmLeft > 0 && <span className="pill pending">EBM missing {money(m.ebmLeft)}</span>}
@@ -223,18 +223,26 @@ function JobCard({ j, open }: { j: FieldJob; open: Open }) {
       </div>
 
       <details className="small">
-        <summary className="muted">Cost lines ({j.lines.length})</summary>
+        <summary className="muted">{(j.pieces ?? []).length > 0 ? `Pieces (${j.pieces.length}) and cost lines (${j.lines.length})` : `Cost lines (${j.lines.length})`}</summary>
         <div className="fj-scroll"><table className="table fj-lines">
           <thead><tr><th>Line</th><th className="num">Qty / sqm / days</th><th className="num">Price</th><th className="num">Total</th><th>EBM</th></tr></thead>
           <tbody>
-            {j.lines.map((l) => (
-              <tr key={l.id}>
-                <td><span className="muted">{FIELD_GROUPS[l.group]}:</span> {l.what}</td>
-                <td className="num">{l.qty}{l.group === 'pasting' ? ' sqm' : ''}</td>
-                <td className="num">{money(l.unit_price)}</td>
-                <td className="num">{money(l.qty * l.unit_price)}</td>
-                <td>{l.ebm === 'needed' ? 'Needed' : <span className="muted">Not needed</span>}</td>
-              </tr>
+            {fieldLinesByPiece(j).map((part, n, all) => (
+              <Fragment key={part.piece?.id ?? 'job'}>
+                {(j.pieces ?? []).length > 0 && (
+                  <tr className="fj-piece-row"><td colSpan={3}><b>{part.piece ? `${n + 1}. ${fieldPieceName(part.piece)}` : 'For the whole job'}</b></td><td className="num"><b>{money(part.total)}</b></td><td /></tr>
+                )}
+                {part.lines.map((l) => (
+                  <tr key={l.id}>
+                    <td><span className="muted">{FIELD_GROUPS[l.group]}:</span> {l.what}</td>
+                    <td className="num">{l.qty}{l.group === 'pasting' ? ' sqm' : ''}</td>
+                    <td className="num">{money(l.unit_price)}</td>
+                    <td className="num">{money(l.qty * l.unit_price)}</td>
+                    <td>{l.ebm === 'needed' ? 'Needed' : <span className="muted">Not needed</span>}</td>
+                  </tr>
+                ))}
+                {part.piece && !part.lines.length && all.length > 0 && <tr><td colSpan={5} className="muted">No lines yet.</td></tr>}
+              </Fragment>
             ))}
           </tbody>
         </table></div>
@@ -341,11 +349,20 @@ function JobCard({ j, open }: { j: FieldJob; open: Open }) {
   );
 }
 
-const blankLine = (group: FieldGroup): FieldLine => ({ id: newId().slice(0, 12), group, what: '', qty: 1, unit_price: 0, ebm: group === 'item' ? 'needed' : 'not_needed' });
+const blankLine = (group: FieldGroup, piece: string | null = null): FieldLine => ({ id: newId().slice(0, 12), group, what: '', qty: 1, unit_price: 0, ebm: group === 'item' ? 'needed' : 'not_needed', piece });
+const QTY_LABEL: Record<FieldGroup, string> = { item: 'Qty', pasting: 'SQM', labour: 'Days', transport: 'Trips' };
+const WHAT_HINT: Record<FieldGroup, string> = { item: 'Item (e.g. aluminium profile 6 m)', pasting: 'What is pasted (e.g. backlit film)', labour: 'Who (e.g. 2 fitters)', transport: 'Transport (e.g. truck to site)' };
 
 function JobForm({ job, onClose }: { job: FieldJob | null; onClose: () => void }) {
   const { me, dispatch, toast } = useStore();
-  const [kinds, setKinds] = useState<FieldKind[]>(job ? fieldKinds(job.kind) : ['lightbox']);
+  // Jobs made before pieces open as one piece holding their lines (transport stays for the whole job).
+  const start0 = useMemo(() => {
+    if (job?.pieces?.length) return { pieces: job.pieces, lines: job.lines };
+    const first: FieldPiece = { id: newId().slice(0, 12), kind: job ? (fieldKinds(job.kind)[0] ?? 'other') : 'lightbox', size: '', qty: 1 };
+    if (!job) return { pieces: [first], lines: [blankLine('item', first.id)] };
+    return { pieces: [first], lines: job.lines.map((l) => (l.group === 'transport' ? { ...l, piece: null } : { ...l, piece: first.id })) };
+  }, [job]);
+  const [pieces, setPieces] = useState<FieldPiece[]>(start0.pieces);
   const [client, setClient] = useState(job?.client ?? '');
   const [inCharge, setInCharge] = useState(job?.in_charge ?? '');
   const [phone, setPhone] = useState(job?.in_charge_phone ?? '');
@@ -354,7 +371,7 @@ function JobForm({ job, onClose }: { job: FieldJob | null; onClose: () => void }
   const [site, setSite] = useState(job?.site ?? '');
   const [so, setSo] = useState(job?.so_number ?? '');
   const [details, setDetails] = useState(job?.details ?? '');
-  const [lines, setLines] = useState<FieldLine[]>(job?.lines ?? [blankLine('item')]);
+  const [lines, setLines] = useState<FieldLine[]>(start0.lines);
   const [files, setFiles] = useState<string[]>(job?.files ?? []);
   const [reason, setReason] = useState('');
   const [uploading, setUploading] = useState(0);
@@ -377,38 +394,45 @@ function JobForm({ job, onClose }: { job: FieldJob | null; onClose: () => void }
   };
   const save = () => {
     if (uploading) return toast('Wait: pictures are still uploading.', 'error');
-    if (!kinds.length) return toast('Tick at least one type of job.', 'error');
-    const fields: FieldFields = { kind: fieldKindValue(kinds), client, in_charge: inCharge, in_charge_phone: phone, start_date: start, days: Number(days), site, so_number: so, details, lines: lines.filter((l) => l.what.trim() || l.unit_price), files };
+    if (!pieces.length) return toast('Add at least one piece (lightbox, banner frame…).', 'error');
+    const fields: FieldFields = { kind: fieldKindValue(pieces.map((p) => p.kind)), pieces, client, in_charge: inCharge, in_charge_phone: phone, start_date: start, days: Number(days), site, so_number: so, details, lines: lines.filter((l) => l.what.trim() || l.unit_price), files };
     if (dispatch({ kind: 'saveField', id: newId(), job_id: job?.id ?? newId(), job: fields, reason })) {
       toast(job ? 'Job saved' : 'Job sent for approval');
       onClose();
     }
   };
 
-  const section = (groups: FieldGroup[], title: string, qtyLabel: string, priceLabel: string) => (
-    <>
-      <h3 className="small" style={{ margin: '14px 0 6px' }}>{title}</h3>
-      {lines.filter((l) => groups.includes(l.group)).map((l) => (
-        <div key={l.id} className="fj-line">
-          {groups.length > 1 && (
-            <select value={l.group} onChange={(e) => setLine(l.id, { group: e.target.value as FieldGroup })} aria-label="Kind of line" style={{ width: 'auto' }}>
-              {groups.map((g) => <option key={g} value={g}>{FIELD_GROUPS[g]}</option>)}
-            </select>
-          )}
-          <input className="grow" value={l.what} onChange={(e) => setLine(l.id, { what: e.target.value })} maxLength={160} placeholder={groups[0] === 'pasting' ? 'What is pasted (e.g. backlit film on lightbox)' : groups[0] === 'item' ? 'Item (e.g. aluminium profile 6 m)' : 'What for (e.g. 2 fitters)'} aria-label="What" />
-          <input type="number" min="0" step="any" value={l.qty || ''} onChange={(e) => setLine(l.id, { qty: Number(e.target.value) })} aria-label={qtyLabel} placeholder={qtyLabel} style={{ width: 80 }} />
-          <input type="number" min="0" step="any" value={l.unit_price || ''} onChange={(e) => setLine(l.id, { unit_price: Number(e.target.value) })} aria-label={priceLabel} placeholder={priceLabel} style={{ width: 110 }} />
-          <span className="num fj-sum">{money((l.qty || 0) * (l.unit_price || 0))}</span>
-          <select value={l.ebm} onChange={(e) => setLine(l.id, { ebm: e.target.value as FieldLine['ebm'] })} aria-label="EBM" style={{ width: 'auto' }}>
-            <option value="needed">EBM needed</option>
-            <option value="not_needed">No EBM</option>
-          </select>
-          <button className="btn small ghost" onClick={() => setLines((ls) => ls.filter((x) => x.id !== l.id))} aria-label="Remove line">✕</button>
-        </div>
-      ))}
-      <button className="btn small ghost" onClick={() => setLines((ls) => [...ls, blankLine(groups[0])])}>+ Add {groups[0] === 'item' ? 'item' : groups[0] === 'pasting' ? 'pasting' : 'labour / transport'}</button>
-    </>
+  const setPiece = (id: string, patch: Partial<FieldPiece>) => setPieces((ps) => ps.map((x) => (x.id === id ? { ...x, ...patch } : x)));
+  const removePiece = (pc: FieldPiece, n: number) => {
+    const has = lines.some((l) => l.piece === pc.id && (l.what.trim() || l.unit_price));
+    if (has && !confirm(`Remove piece ${n} (${fieldPieceName(pc)}) and its lines?`)) return;
+    setPieces((ps) => ps.filter((x) => x.id !== pc.id));
+    setLines((ls) => ls.filter((l) => l.piece !== pc.id));
+  };
+  const lineRow = (l: FieldLine) => (
+    <div key={l.id} className="fj-line">
+      <select value={l.group} onChange={(e) => setLine(l.id, { group: e.target.value as FieldGroup })} aria-label="Kind of line" style={{ width: 'auto' }}>
+        {(Object.keys(FIELD_GROUPS) as FieldGroup[]).map((g) => <option key={g} value={g}>{FIELD_GROUPS[g]}</option>)}
+      </select>
+      <input className="grow" value={l.what} onChange={(e) => setLine(l.id, { what: e.target.value })} maxLength={160} placeholder={WHAT_HINT[l.group]} aria-label="What" />
+      <input type="number" min="0" step="any" value={l.qty || ''} onChange={(e) => setLine(l.id, { qty: Number(e.target.value) })} aria-label={QTY_LABEL[l.group]} placeholder={QTY_LABEL[l.group]} style={{ width: 80 }} />
+      <input type="number" min="0" step="any" value={l.unit_price || ''} onChange={(e) => setLine(l.id, { unit_price: Number(e.target.value) })} aria-label={l.group === 'pasting' ? 'Price / sqm' : 'Price'} placeholder={l.group === 'pasting' ? 'Price / sqm' : 'Price'} style={{ width: 110 }} />
+      <span className="num fj-sum">{money((l.qty || 0) * (l.unit_price || 0))}</span>
+      <select value={l.ebm} onChange={(e) => setLine(l.id, { ebm: e.target.value as FieldLine['ebm'] })} aria-label="EBM" style={{ width: 'auto' }}>
+        <option value="needed">EBM needed</option>
+        <option value="not_needed">No EBM</option>
+      </select>
+      <button className="btn small ghost" onClick={() => setLines((ls) => ls.filter((x) => x.id !== l.id))} aria-label="Remove line">✕</button>
+    </div>
   );
+  const addButtons = (piece: string | null, groups: FieldGroup[]) => (
+    <div className="fj-adds">
+      {groups.map((g) => <button key={g} className="btn small ghost" onClick={() => setLines((ls) => [...ls, blankLine(g, piece)])}>+ {g === 'item' ? 'Item' : FIELD_GROUPS[g]}</button>)}
+    </div>
+  );
+  const sumOf = (ls: FieldLine[]) => ls.reduce((t, l) => t + (l.qty || 0) * (l.unit_price || 0), 0);
+  const known = new Set(pieces.map((p) => p.id));
+  const jobLines = lines.filter((l) => !l.piece || !known.has(l.piece));
 
   return (
     <Modal
@@ -425,19 +449,6 @@ function JobForm({ job, onClose }: { job: FieldJob | null; onClose: () => void }
     >
       <div className="fields" onPaste={onPaste}>
         <Field label="Client of the job *"><input value={client} onChange={(e) => setClient(e.target.value)} maxLength={120} autoFocus /></Field>
-        <Field label="Type of job (tick all that are in this job) *" full>
-          <div className="chips" role="group" aria-label="Type of job">
-            {(Object.keys(FIELD_KINDS) as FieldKind[]).map((k) => {
-              const on = kinds.includes(k);
-              return (
-                <button key={k} type="button" className={`chip${on ? ' on' : ''}`} aria-pressed={on}
-                  onClick={() => setKinds((ks) => (on ? ks.filter((x) => x !== k) : [...ks, k]))}>
-                  {on ? '✓ ' : ''}{FIELD_KINDS[k]}
-                </button>
-              );
-            })}
-          </div>
-        </Field>
         <Field label="Person in charge (who does the job) *"><input value={inCharge} onChange={(e) => setInCharge(e.target.value)} maxLength={120} /></Field>
         <Field label="Phone of the person in charge"><input value={phone} onChange={(e) => setPhone(e.target.value)} maxLength={40} inputMode="tel" /></Field>
         <Field label="Start date *"><input type="date" value={start} onChange={(e) => setStart(e.target.value)} /></Field>
@@ -450,9 +461,33 @@ function JobForm({ job, onClose }: { job: FieldJob | null; onClose: () => void }
       </Field>
       <p className="muted small" style={{ margin: '6px 0 0' }}>Person making the job: <b>{job?.created_by_name ?? me?.name}</b>. Prices are in RWF.</p>
 
-      {section(['item'], 'Items to buy', 'Qty', 'Price')}
-      {section(['pasting'], 'Pasting', 'SQM', 'Price / sqm')}
-      {section(['labour', 'transport'], 'Labour and transport', 'Days / trips', 'Price')}
+      <h3 className="small" style={{ margin: '14px 0 6px' }}>Pieces of the job <span className="muted">(each with its own materials, pasting and labour)</span></h3>
+      {pieces.map((pc, n) => {
+        const ls = lines.filter((l) => l.piece === pc.id);
+        return (
+          <section key={pc.id} className="fj-piece" aria-label={`Piece ${n + 1}`}>
+            <div className="fj-piece-head">
+              <b>Piece {n + 1}</b>
+              <select value={pc.kind} onChange={(e) => setPiece(pc.id, { kind: e.target.value as FieldKind })} aria-label={`Type of piece ${n + 1}`} style={{ width: 'auto' }}>
+                {(Object.keys(FIELD_KINDS) as FieldKind[]).map((k) => <option key={k} value={k}>{FIELD_KINDS[k]}</option>)}
+              </select>
+              <input className="grow" value={pc.size} onChange={(e) => setPiece(pc.id, { size: e.target.value })} maxLength={80} placeholder="Size (e.g. 3 m x 2 m)" aria-label={`Size of piece ${n + 1}`} />
+              <label className="small muted fj-pqty">How many <input type="number" min="1" max="1000" value={pc.qty || ''} onChange={(e) => setPiece(pc.id, { qty: Number(e.target.value) })} aria-label={`How many of piece ${n + 1}`} style={{ width: 64 }} /></label>
+              {pieces.length > 1 && <button className="btn small ghost" onClick={() => removePiece(pc, n + 1)} aria-label={`Remove piece ${n + 1}`}>✕</button>}
+            </div>
+            {ls.map(lineRow)}
+            <div className="fj-piece-foot">
+              {addButtons(pc.id, ['item', 'pasting', 'labour', 'transport'])}
+              <span className="small">Piece total <b>{money(sumOf(ls))}</b></span>
+            </div>
+          </section>
+        );
+      })}
+      <button className="btn small" onClick={() => setPieces((ps) => [...ps, { id: newId().slice(0, 12), kind: 'banner_frame', size: '', qty: 1 }])}>+ Add piece</button>
+
+      <h3 className="small" style={{ margin: '14px 0 6px' }}>For the whole job <span className="muted">(e.g. transport to site)</span></h3>
+      {jobLines.map(lineRow)}
+      {addButtons(null, ['transport', 'labour', 'item'])}
 
       <h3 className="small" style={{ margin: '14px 0 6px' }}>Pictures and screenshots of the job <span className="muted">(up to 20)</span></h3>
       <div className="sj-photos" onPaste={onPaste}>

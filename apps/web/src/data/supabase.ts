@@ -20,6 +20,7 @@ function sb(): SupabaseClient {
 const num = (v: unknown) => (v == null ? 0 : Number(v));
 const fixField = (j: FieldJob): FieldJob => ({
   ...j,
+  pieces: (j.pieces ?? []).map((p) => ({ ...p, qty: num(p.qty) })),
   days: num(j.days), cost_total: num(j.cost_total), ebm_needed: num(j.ebm_needed), paid_total: num(j.paid_total), ebm_total: num(j.ebm_total),
   lines: (j.lines ?? []).map((l) => ({ ...l, qty: num(l.qty), unit_price: num(l.unit_price) })),
   requests: (j.requests ?? []).map((r) => ({ ...r, amount: num(r.amount) })),

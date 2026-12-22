@@ -188,7 +188,28 @@ export type FieldGroup = keyof typeof FIELD_GROUPS;
 export const PAY_METHODS = { momo: 'MoMo', cash: 'Cash', bank: 'Bank' } as const;
 export type PayMethod = keyof typeof PAY_METHODS;
 /** One cost line: for pasting, qty is the sqm and unit_price the price per sqm; for labour, qty is days. */
-export interface FieldLine { id: string; group: FieldGroup; what: string; qty: number; unit_price: number; ebm: 'needed' | 'not_needed' }
+export interface FieldLine { id: string; group: FieldGroup; what: string; qty: number; unit_price: number; ebm: 'needed' | 'not_needed'; /** The piece this line is for; none = for the whole job (e.g. transport). */ piece?: string | null }
+/** One piece of a field job (e.g. a 3 m x 2 m banner frame); its cost lines point to it with `piece`. */
+export interface FieldPiece { id: string; kind: FieldKind; size: string; qty: number }
+export const fieldPieceName = (p: FieldPiece): string => `${FIELD_KINDS[p.kind] ?? 'Other'}${p.size ? ` ${p.size}` : ''}${p.qty > 1 ? ` × ${p.qty}` : ''}`;
+/** "Lightbox + 2 × Banner frame": from the pieces, or from the old type list for jobs made before pieces. */
+export const fieldJobLabel = (j: { kind: string; pieces?: FieldPiece[] }): string => {
+  if (!j.pieces?.length) return fieldKindLabel(j.kind);
+  return (Object.keys(FIELD_KINDS) as FieldKind[])
+    .map((k) => [k, j.pieces!.filter((p) => p.kind === k).reduce((t, p) => t + (p.qty || 1), 0)] as const)
+    .filter(([, n]) => n > 0)
+    .map(([k, n]) => `${n > 1 ? `${n} × ` : ''}${FIELD_KINDS[k]}`)
+    .join(' + ');
+};
+/** Lines split by piece (in piece order), then the whole-job lines (piece null). */
+export const fieldLinesByPiece = (j: { pieces?: FieldPiece[]; lines: FieldLine[] }) => {
+  const pieces = j.pieces ?? [];
+  const known = new Set(pieces.map((p) => p.id));
+  const parts = pieces.map((p) => ({ piece: p as FieldPiece | null, lines: j.lines.filter((l) => l.piece === p.id) }));
+  const rest = j.lines.filter((l) => !l.piece || !known.has(l.piece));
+  if (rest.length) parts.push({ piece: null, lines: rest });
+  return parts.map((x) => ({ ...x, total: Math.round(x.lines.reduce((t, l) => t + l.qty * l.unit_price, 0) * 100) / 100 }));
+};
 export interface FieldRequest { id: string; amount: number; reason: string; status: 'waiting' | 'paid' | 'refused'; by: string; at: string; payment: string | null; note?: string }
 export interface FieldPayment { id: string; amount: number; method: PayMethod; ref: string; date: string; proof: string[]; request: string | null; by: string; at: string; note?: string }
 export interface FieldEbm { id: string; number: string; date: string; what: string; amount: number; file: string; by: string; by_id: string | null; at: string }
@@ -197,6 +218,8 @@ export interface FieldJob {
   job_no: string;
   /** One or more FieldKind values joined by commas. */
   kind: string;
+  /** The pieces of the job (empty for jobs made before pieces). */
+  pieces: FieldPiece[];
   client: string;
   details: string;
   site: string;

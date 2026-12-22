@@ -1,4 +1,4 @@
-import { can, CATEGORIES, purchaseMoney, UNITS, type Purchase, fieldMoney, FIELD_GROUPS, FIELD_KINDS, fieldKinds, fieldKindValue, itemLabel, kigaliDay, round, SO_TASKS, specialSqm, type FieldJob, type Item, type Member, type Move, type Permission, type SoJob, type SoTask, type SpecialJob } from '@fca/core';
+import { can, CATEGORIES, purchaseMoney, UNITS, type Purchase, fieldMoney, FIELD_GROUPS, FIELD_KINDS, fieldKinds, fieldKindValue, fieldPieceName, itemLabel, kigaliDay, round, SO_TASKS, specialSqm, type FieldJob, type Item, type Member, type Move, type Permission, type SoJob, type SoTask, type SpecialJob } from '@fca/core';
 import { fmtDate } from '@fca/core';
 import type { Op, Snapshot } from './types';
 
@@ -408,8 +408,17 @@ export function applyOp(s: Snapshot, op: Op, me: Member): Snapshot {
     case 'saveField': {
       require(me, 'field');
       const f = op.job;
-      const kind = fieldKindValue(fieldKinds(f.kind));
-      if (!kind || f.kind.split(',').some((k) => !(k.trim() in FIELD_KINDS))) throw new OpError('Choose the type of job.');
+      const fp = f.pieces ?? [];
+      if (fp.length > 20) throw new OpError('At most 20 pieces per job.');
+      const pieces = fp.map((p) => {
+        if (!p.id || !(p.kind in FIELD_KINDS)) throw new OpError('Choose the type of every piece.');
+        const qty = Math.round(Number(p.qty));
+        if (!(qty >= 1 && qty <= 1000)) throw new OpError('Number of pieces must be 1 to 1000.');
+        return { id: p.id.slice(0, 40), kind: p.kind, size: clean(p.size, 80), qty };
+      });
+      if (new Set(pieces.map((p) => p.id)).size !== pieces.length) throw new OpError('Pieces are not valid.');
+      const kind = pieces.length ? fieldKindValue(pieces.map((p) => p.kind)) : fieldKindValue(fieldKinds(f.kind));
+      if (!kind || (!pieces.length && f.kind.split(',').some((k) => !(k.trim() in FIELD_KINDS)))) throw new OpError('Choose the type of job.');
       const client = clean(f.client, 120);
       const in_charge = clean(f.in_charge, 120);
       if (!client) throw new OpError('Enter the client of the job.');
@@ -425,10 +434,12 @@ export function applyOp(s: Snapshot, op: Op, me: Member): Snapshot {
         if (!what) throw new OpError('Every line needs a name (what it is for).');
         if (!(l.qty > 0 && l.qty <= 1e6)) throw new OpError(`Quantity of ${what} must be more than 0.`);
         if (!(l.unit_price >= 0 && l.unit_price <= 1e10)) throw new OpError(`Price of ${what} is not valid.`);
-        return { ...l, what, qty: round(l.qty, 2), unit_price: round(l.unit_price, 2) };
+        if (l.piece && !pieces.some((p) => p.id === l.piece)) throw new OpError('Lines are not valid.');
+        const { piece, ...rest } = l;
+        return { ...rest, ...(piece ? { piece } : {}), what, qty: round(l.qty, 2), unit_price: round(l.unit_price, 2) };
       });
       const fields = {
-        kind, client, in_charge, details: clean(f.details, 1000), site: clean(f.site, 200), so_number: clean(f.so_number, 60),
+        kind, pieces, client, in_charge, details: clean(f.details, 1000), site: clean(f.site, 200), so_number: clean(f.so_number, 60),
         in_charge_phone: clean(f.in_charge_phone, 40), start_date: f.start_date, days: Math.round(f.days), lines, files: [...f.files],
       };
       const now = new Date().toISOString();
@@ -457,6 +468,8 @@ export function applyOp(s: Snapshot, op: Op, me: Member): Snapshot {
           return o.qty !== l.qty || o.unit_price !== l.unit_price ? [`${l.what} ${money(o.qty, o.unit_price)} → ${money(l.qty, l.unit_price)}`] : [];
         }),
         ...old.lines.filter((o) => !lines.some((l) => l.id === o.id)).map((o) => `removed ${o.what}`),
+        ...pieces.filter((p) => !(old.pieces ?? []).some((o) => o.id === p.id)).map((p) => `added piece ${fieldPieceName(p)}`),
+        ...(old.pieces ?? []).filter((o) => !pieces.some((p) => p.id === o.id)).map((o) => `removed piece ${fieldPieceName(o)}`),
       ];
       const reason = clean(op.reason, 300);
       const note = fixer
