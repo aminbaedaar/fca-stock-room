@@ -30,14 +30,14 @@ function initial(): Snapshot {
     created_at: now,
     updated_at: now,
   })) as Item[];
-  return { items, moves: [], requests: [], reports: [], members: DEMO_MEMBERS, sqmMaterials: FCA_SQM_MATERIALS, specialJobs: [], soJobs: [], fieldJobs: [] };
+  return { items, moves: [], requests: [], reports: [], members: DEMO_MEMBERS, sqmMaterials: FCA_SQM_MATERIALS, specialJobs: [], soJobs: [], fieldJobs: [], purchases: [] };
 }
 
 function read(): Snapshot {
   try {
     const raw = localStorage.getItem(KEY);
     if (raw) {
-      const snap: Snapshot = { sqmMaterials: FCA_SQM_MATERIALS, specialJobs: [], soJobs: [], fieldJobs: [], ...JSON.parse(raw) };
+      const snap: Snapshot = { sqmMaterials: FCA_SQM_MATERIALS, specialJobs: [], soJobs: [], fieldJobs: [], purchases: [], ...JSON.parse(raw) };
       // demo roles added later (Finance) join older saved demos
       return { ...snap, members: [...snap.members, ...DEMO_MEMBERS.filter((d) => !snap.members.some((m) => m.user_id === d.user_id))] };
     }

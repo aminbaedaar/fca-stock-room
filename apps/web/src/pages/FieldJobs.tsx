@@ -6,6 +6,7 @@ import {
 import { backend, newId, useStore } from '../data/store';
 import { fmtMoney } from '../data/engine';
 import type { FieldFields } from '../data/types';
+import type { FileBucket } from '../data/backend';
 import { Empty, Field, Modal } from '../components/ui';
 import { shrinkPhoto } from '../lib/photo';
 import { saveFile } from '../lib/save';
@@ -676,7 +677,7 @@ function ReportForm({ onClose }: { onClose: () => void }) {
   );
 }
 
-async function upload(f: File, toast: (m: string, k?: 'error') => void, setUploading: (fn: (n: number) => number) => void): Promise<string | null> {
+export async function upload(f: File, toast: (m: string, k?: 'error') => void, setUploading: (fn: (n: number) => number) => void, bucket: FileBucket = 'field-jobs'): Promise<string | null> {
   const pdf = f.type === 'application/pdf';
   if (!pdf && !f.type.startsWith('image/')) {
     toast(`${f.name}: only pictures and PDFs can be added.`, 'error');
@@ -688,7 +689,7 @@ async function upload(f: File, toast: (m: string, k?: 'error') => void, setUploa
   }
   setUploading((n) => n + 1);
   try {
-    return await backend.uploadPhoto(pdf ? f : await shrinkPhoto(f), 'field-jobs');
+    return await backend.uploadPhoto(pdf ? f : await shrinkPhoto(f), bucket);
   } catch (e) {
     toast(`Could not add ${f.name}: ${(e as Error).message}`, 'error');
     return null;
@@ -698,18 +699,18 @@ async function upload(f: File, toast: (m: string, k?: 'error') => void, setUploa
 }
 
 /** A picture thumbnail or a PDF tile; opens full size in a new tab. */
-function FileThumb({ path, label, plain, tiny }: { path: string; label: string; plain?: boolean; tiny?: boolean }) {
+export function FileThumb({ path, label, plain, tiny, bucket = 'field-jobs' }: { path: string; label: string; plain?: boolean; tiny?: boolean; bucket?: FileBucket }) {
   const pdf = path.endsWith('.pdf') || path.startsWith('data:application/pdf');
   const [url, setUrl] = useState(path.startsWith('data:') ? path : '');
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (url) return;
     let live = true;
-    backend.photoUrl(path, 'field-jobs').then((u) => live && setUrl(u), () => live && setFailed(true));
+    backend.photoUrl(path, bucket).then((u) => live && setUrl(u), () => live && setFailed(true));
     return () => {
       live = false;
     };
-  }, [path, url]);
+  }, [path, url, bucket]);
   const inner = failed ? <span className="small muted">Not available</span> : !url ? <span className="small muted">…</span> : pdf ? <span className="so-pdf">PDF</span> : <img src={url} alt="" loading="lazy" />;
   if (plain) return inner;
   const cls = `sj-thumb${tiny ? ' tiny' : ''}`;

@@ -469,3 +469,5 @@ a.sj-thumb { text-decoration: none; }
 .warn-box { background: var(--low-bg); color: var(--low); border-radius: 8px; padding: 6px 10px; }
 .sj-thumb.tiny { width: 34px; height: 34px; }
 @media (max-width: 640px) { .fj-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.pr-line { border: 1px solid var(--border); border-radius: 10px; padding: 10px; margin-bottom: 8px; }
+.pr-line-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; flex-wrap: wrap; }

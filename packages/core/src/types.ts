@@ -232,6 +232,45 @@ export function fieldMoney(j: Pick<FieldJob, 'lines' | 'payments' | 'ebms' | 're
   return { cost, ebmNeeded, paid, ebm, asked, toPay: Math.max(0, r2(cost - paid)), ebmLeft: Math.max(0, r2(ebmNeeded - ebm)) };
 }
 
+/** One line of a stock purchase: an item already in stock (item_id) or a new one. */
+export interface PurchaseLine { id: string; item_id: string | null; name: string; gsm: string; size: string; category: Category; unit: Unit; qty: number; unit_price: number; received: number | null }
+export interface Purchase {
+  id: string;
+  pr_no: string;
+  supplier: string;
+  supplier_phone: string;
+  notes: string;
+  lines: PurchaseLine[];
+  files: string[];
+  payments: FieldPayment[];
+  ebms: FieldEbm[];
+  cost_total: number;
+  paid_total: number;
+  ebm_total: number;
+  status: 'pending' | 'rejected' | 'approved' | 'received';
+  decided_by_name: string;
+  decided_at: string | null;
+  decide_note: string;
+  received_by_name: string;
+  received_at: string | null;
+  updates: { at: string; note: string; by: string }[];
+  cancelled: boolean;
+  cancelled_at: string | null;
+  cancelled_by_name: string;
+  cancel_reason: string;
+  created_by: string | null;
+  created_by_name: string;
+  created_at: string;
+  updated_at: string;
+}
+/** Money of a purchase (received qty once received). */
+export function purchaseMoney(p: Pick<Purchase, 'lines' | 'payments' | 'ebms'>) {
+  const cost = r2(p.lines.reduce((t, l) => t + (l.received ?? l.qty) * l.unit_price, 0));
+  const paid = r2(p.payments.reduce((t, x) => t + x.amount, 0));
+  const ebm = r2(p.ebms.reduce((t, e) => t + e.amount, 0));
+  return { cost, paid, ebm, toPay: Math.max(0, r2(cost - paid)), ebmLeft: Math.max(0, r2(cost - ebm)) };
+}
+
 export interface SpecialJob {
   id: string;
   kind: SpecialKind;

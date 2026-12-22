@@ -1,4 +1,4 @@
-import { can, fieldMoney, FIELD_GROUPS, FIELD_KINDS, itemLabel, kigaliDay, round, SO_TASKS, specialSqm, type FieldJob, type Item, type Member, type Move, type Permission, type SoJob, type SoTask, type SpecialJob } from '@fca/core';
+import { can, CATEGORIES, purchaseMoney, UNITS, type Purchase, fieldMoney, FIELD_GROUPS, FIELD_KINDS, itemLabel, kigaliDay, round, SO_TASKS, specialSqm, type FieldJob, type Item, type Member, type Move, type Permission, type SoJob, type SoTask, type SpecialJob } from '@fca/core';
 import { fmtDate } from '@fca/core';
 import type { Op, Snapshot } from './types';
 
@@ -581,6 +581,160 @@ export function applyOp(s: Snapshot, op: Op, me: Member): Snapshot {
       return setField(s, { ...old, cancelled: true, cancelled_at: new Date().toISOString(), cancelled_by_name: nameOf(me), cancel_reason: reason });
     }
 
+    case 'savePurchase': {
+      require(me, 'stock');
+      const f = op.purchase;
+      const supplier = clean(f.supplier, 120);
+      if (!supplier) throw new OpError('Enter the supplier name.');
+      if (f.files.length > 10) throw new OpError('At most 10 files per purchase.');
+      if (!f.lines.length) throw new OpError('Add at least one item to buy.');
+      if (f.lines.length > 40) throw new OpError('At most 40 items per purchase.');
+      const lines = f.lines.map((l) => {
+        let base: Pick<Purchase['lines'][number], 'name' | 'size' | 'category' | 'unit'>;
+        if (l.item_id) {
+          const it = s.items.find((i) => i.id === l.item_id && i.active);
+          if (!it) throw new OpError('An item on this purchase is no longer in the stock list.');
+          base = { name: it.name, size: it.size, category: it.category, unit: it.unit };
+        } else {
+          const name = clean(l.name, 100).toUpperCase();
+          if (!name) throw new OpError('Every line needs an item name.');
+          if (!CATEGORIES.includes(l.category)) throw new OpError(`Choose the category of ${name}.`);
+          if (!UNITS.includes(l.unit)) throw new OpError(`Choose the unit of ${name}.`);
+          base = { name, size: clean(l.size, 40).toUpperCase(), category: l.category, unit: l.unit };
+        }
+        if (!(l.qty > 0 && l.qty <= 1e6)) throw new OpError(`Quantity of ${base.name} must be more than 0.`);
+        if (!(l.unit_price >= 0 && l.unit_price <= 1e10)) throw new OpError(`Price of ${base.name} is not valid.`);
+        return { id: l.id, item_id: l.item_id || null, ...base, gsm: clean(l.gsm, 20), qty: round(l.qty, 3), unit_price: round(l.unit_price, 2), received: null };
+      });
+      const fields = { supplier, supplier_phone: clean(f.supplier_phone, 40), notes: clean(f.notes, 1000), lines, files: [...f.files] };
+      const now = new Date().toISOString();
+      const old = s.purchases.find((p) => p.id === op.pr_id);
+      if (!old) {
+        const pr: Purchase = withPTotals({
+          id: op.pr_id, pr_no: `PR-${kigaliDay().slice(0, 4)}-${String(s.purchases.length + 1).padStart(4, '0')}`, ...fields,
+          payments: [], ebms: [], cost_total: 0, paid_total: 0, ebm_total: 0, status: 'pending',
+          decided_by_name: '', decided_at: null, decide_note: '', received_by_name: '', received_at: null,
+          updates: [{ at: now, note: 'Sent for approval', by: nameOf(me) }],
+          cancelled: false, cancelled_at: null, cancelled_by_name: '', cancel_reason: '',
+          created_by: me.user_id, created_by_name: nameOf(me), created_at: now, updated_at: now,
+        });
+        return { ...s, purchases: [pr, ...s.purchases] };
+      }
+      if (old.cancelled) throw new OpError('This purchase was cancelled and cannot be changed.');
+      if (old.status === 'received') throw new OpError('This purchase is already received and cannot be changed.');
+      const fixer = old.status === 'rejected' && old.created_by === me.user_id;
+      if (!fixer && !can(me.role, 'field_edit')) throw new OpError('Only Admin and Boss can change a purchase after it is sent.');
+      const diff = [
+        ...lines.flatMap((l) => {
+          const o = old.lines.find((x) => x.id === l.id);
+          if (!o) return [`added ${l.name} ${fmtMoney(l.qty * l.unit_price)}`];
+          return o.qty !== l.qty || o.unit_price !== l.unit_price ? [`${l.name} ${o.qty} x ${fmtMoney(o.unit_price)} → ${l.qty} x ${fmtMoney(l.unit_price)}`] : [];
+        }),
+        ...old.lines.filter((o) => !lines.some((l) => l.id === o.id)).map((o) => `removed ${o.name}`),
+      ];
+      const reason = clean(op.reason, 300);
+      const note = fixer ? `Fixed and sent again${diff.length ? `: ${diff.join('; ')}` : ''}` : diff.length || reason ? `Changed${diff.length ? `: ${diff.join('; ')}` : ''}${reason ? ` · ${reason}` : ''}` : '';
+      return setPurchase(s, { ...old, ...fields, status: fixer ? 'pending' : old.status, updates: note ? [...old.updates, { at: now, note, by: nameOf(me) }] : old.updates, updated_at: now });
+    }
+
+    case 'purchaseDecide': {
+      require(me, 'field_edit');
+      const old = getPurchase(s, op.pr_id, me);
+      if ((op.approve && (old.status === 'approved' || old.status === 'received')) || (!op.approve && old.status === 'rejected')) return s;
+      if (old.status !== 'pending') throw new OpError('This purchase is not waiting for approval.');
+      const note = clean(op.note, 300);
+      if (!op.approve && note.length < 3) throw new OpError('Write why the purchase is sent back.');
+      return setPurchase(s, pNote({ ...old, status: op.approve ? 'approved' : 'rejected', decided_by_name: nameOf(me), decided_at: new Date().toISOString(), decide_note: note }, me, `${op.approve ? 'Approved' : 'Sent back'}${note ? `: ${note}` : ''}`));
+    }
+
+    case 'purchasePay': {
+      require(me, 'field_pay');
+      const old = getPurchase(s, op.pr_id, me);
+      if (old.payments.some((p) => p.id === op.pay_id)) return s;
+      if (old.status !== 'approved' && old.status !== 'received') throw new OpError('Only approved purchases can be paid.');
+      if (!(op.amount > 0)) throw new OpError('Enter the amount paid.');
+      const m = purchaseMoney(old);
+      if (round(op.amount, 2) > round(m.cost - m.paid, 2)) throw new OpError(`That is more than what is left to pay (${fmtMoney(m.toPay)}).`);
+      if (!op.date) throw new OpError('Enter the date of the payment.');
+      if (!op.proof.length) throw new OpError('Add the screenshot of the proof of payment.');
+      const ref = clean(op.ref, 100);
+      const payment = { id: op.pay_id, amount: round(op.amount, 2), method: op.method, ref, date: op.date, proof: [...op.proof], request: null, by: nameOf(me), at: new Date().toISOString() };
+      return setPurchase(s, pNote({ ...old, payments: [...old.payments, payment] }, me, `Paid ${fmtMoney(op.amount)} to ${old.supplier} by ${op.method === 'momo' ? 'MoMo' : op.method}${ref ? ` · ref ${ref}` : ''}`));
+    }
+
+    case 'purchasePaySet': {
+      require(me, 'field_edit');
+      const old = getPurchase(s, op.pr_id, me);
+      const p = old.payments.find((x) => x.id === op.pay_id);
+      if (!p) throw new OpError('Payment not found.');
+      if (!(op.amount > 0)) throw new OpError('Enter the amount.');
+      const note = clean(op.note, 200);
+      if (note.length < 3) throw new OpError('Write the reason for the change.');
+      if (p.amount === round(op.amount, 2)) return s;
+      return setPurchase(s, pNote({ ...old, payments: old.payments.map((x) => (x.id === p.id ? { ...x, amount: round(op.amount, 2), note } : x)) }, me, `Payment changed: ${fmtMoney(p.amount)} → ${fmtMoney(op.amount)} · ${note}`));
+    }
+
+    case 'purchaseReceive': {
+      require(me, 'stock');
+      const old = getPurchase(s, op.pr_id, me);
+      if (old.status === 'received') return s;
+      if (old.status !== 'approved') throw new OpError('Only approved purchases can be received.');
+      let next = s;
+      const got: string[] = [];
+      const lines = old.lines.map((l) => {
+        const qty = op.received[l.id] ?? 0;
+        if (!(qty >= 0 && qty <= 1e6)) throw new OpError(`Quantity received of ${l.name} is not valid.`);
+        let itemId = l.item_id;
+        if (qty > 0) {
+          if (!itemId) {
+            const now = new Date().toISOString();
+            const gsm = l.gsm ? ` ${l.gsm.toUpperCase()}${/gsm/i.test(l.gsm) ? '' : 'GSM'}` : '';
+            const item: Item = { id: `local-${op.id}-${l.id}`, name: `${l.name}${gsm}`.slice(0, 120), size: l.size, category: l.category, unit: l.unit, qty: 0, min_level: 0, note: `Added from ${old.pr_no}`, sort: Math.max(0, ...next.items.map((i) => i.sort)) + 1, active: true, created_at: now, updated_at: now, counts: [] };
+            const created = newMove(me, { id: `${op.id}-new-${l.id}`, type: 'created', item_id: item.id, item_name: itemLabel(item), unit: item.unit, delta: 0, balance: 0, note: `Item added from ${old.pr_no}` });
+            next = { ...next, items: [...next.items, item], moves: [created, ...next.moves] };
+            itemId = item.id;
+          }
+          next = applyStock(next, me, `${op.id}-in-${l.id}`, itemId, 'in', qty, { client: old.supplier, job: old.pr_no, note: `Bought: ${old.pr_no}` });
+          got.push(`${qty} ${l.unit} ${l.name}`);
+        }
+        return { ...l, received: qty, item_id: itemId };
+      });
+      if (!got.length) throw new OpError('Nothing received: enter at least one quantity.');
+      const note = clean(op.note, 200);
+      return setPurchase(next, pNote({ ...old, lines, status: 'received', received_by_name: nameOf(me), received_at: new Date().toISOString() }, me, `Received into stock: ${got.join(', ')}${note ? ` · ${note}` : ''}`));
+    }
+
+    case 'purchaseEbm': {
+      const old = getPurchase(s, op.pr_id, me);
+      if (old.ebms.some((e) => e.id === op.ebm_id)) return s;
+      if (old.status !== 'approved' && old.status !== 'received') throw new OpError('EBM receipts are added once the purchase is approved.');
+      const number = clean(op.number, 60);
+      if (!number) throw new OpError('Enter the EBM number.');
+      if (!(op.amount > 0)) throw new OpError('Enter the EBM amount.');
+      if (!op.date) throw new OpError('Enter the EBM date.');
+      if (!op.file) throw new OpError('Add the photo of the EBM.');
+      const ebm = { id: op.ebm_id, number, date: op.date, what: '', amount: round(op.amount, 2), file: op.file, by: nameOf(me), by_id: me.user_id, at: new Date().toISOString() };
+      return setPurchase(s, pNote({ ...old, ebms: [...old.ebms, ebm] }, me, `EBM ${number} added: ${fmtMoney(op.amount)}`));
+    }
+
+    case 'purchaseEbmRemove': {
+      const old = getPurchase(s, op.pr_id, me);
+      const e = old.ebms.find((x) => x.id === op.ebm_id);
+      if (!e) return s;
+      if (e.by_id !== me.user_id && !can(me.role, 'field_edit')) throw new OpError('Only the person who added this EBM, Admin or Boss can remove it.');
+      return setPurchase(s, pNote({ ...old, ebms: old.ebms.filter((x) => x.id !== e.id) }, me, `EBM ${e.number} removed`));
+    }
+
+    case 'cancelPurchase': {
+      if (s.purchases.find((p) => p.id === op.pr_id)?.cancelled) return s;
+      const old = getPurchase(s, op.pr_id, me);
+      if (old.status === 'received') throw new OpError('This purchase is already in stock and cannot be cancelled.');
+      if (!can(me.role, 'field_edit') && !(old.created_by === me.user_id && (old.status === 'pending' || old.status === 'rejected'))) throw new OpError('Only Admin and Boss can cancel an approved purchase.');
+      const reason = clean(op.reason, 300);
+      if (reason.length < 3) throw new OpError('Write why the purchase is cancelled.');
+      return setPurchase(s, { ...old, cancelled: true, cancelled_at: new Date().toISOString(), cancelled_by_name: nameOf(me), cancel_reason: reason });
+    }
+
     case 'import': {
       require(me, 'import');
       let next = s;
@@ -625,4 +779,25 @@ function fieldNote(j: FieldJob, me: Member, note: string): FieldJob {
 function setField(s: Snapshot, j: FieldJob): Snapshot {
   const job = withTotals(j);
   return { ...s, fieldJobs: s.fieldJobs.map((x) => (x.id === job.id ? job : x)) };
+}
+
+// ---- stock purchases ----
+function withPTotals(p: Purchase): Purchase {
+  const m = purchaseMoney(p);
+  return { ...p, cost_total: m.cost, paid_total: m.paid, ebm_total: m.ebm };
+}
+function getPurchase(s: Snapshot, id: string, me: Member): Purchase {
+  if (!can(me.role, 'stock') && !can(me.role, 'field_pay')) throw new OpError('Your role is not allowed to do this.');
+  const p = s.purchases.find((x) => x.id === id);
+  if (!p) throw new OpError('Purchase not found.');
+  if (p.cancelled) throw new OpError('This purchase was cancelled and cannot be changed.');
+  return p;
+}
+function pNote(p: Purchase, me: Member, note: string): Purchase {
+  const at = new Date().toISOString();
+  return { ...p, updates: [...p.updates, { at, note: note.slice(0, 600), by: nameOf(me) }], updated_at: at };
+}
+function setPurchase(s: Snapshot, p: Purchase): Snapshot {
+  const pr = withPTotals(p);
+  return { ...s, purchases: s.purchases.map((x) => (x.id === pr.id ? pr : x)) };
 }

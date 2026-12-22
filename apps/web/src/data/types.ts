@@ -1,4 +1,4 @@
-import type { Category, Count, FieldJob, FieldKind, FieldLine, Item, Member, Move, PayMethod, Report, Role, SoJob, SoStep, SoTask, SpecialJob, SpecialKind, SpecialLine, SpecialStage, SqmMaterial, StockRequest, Unit } from '@fca/core';
+import type { Category, Count, FieldJob, Purchase, PurchaseLine, FieldKind, FieldLine, Item, Member, Move, PayMethod, Report, Role, SoJob, SoStep, SoTask, SpecialJob, SpecialKind, SpecialLine, SpecialStage, SqmMaterial, StockRequest, Unit } from '@fca/core';
 
 export interface Snapshot {
   items: Item[];
@@ -10,9 +10,10 @@ export interface Snapshot {
   specialJobs: SpecialJob[]; // complimentary / no sales order jobs, newest first
   soJobs: SoJob[]; // sales order jobs, newest first
   fieldJobs: FieldJob[]; // field jobs (outsourced), newest first
+  purchases: Purchase[]; // stock purchases, newest first
 }
 
-export const emptySnapshot = (): Snapshot => ({ items: [], moves: [], requests: [], reports: [], members: [], sqmMaterials: [], specialJobs: [], soJobs: [], fieldJobs: [] });
+export const emptySnapshot = (): Snapshot => ({ items: [], moves: [], requests: [], reports: [], members: [], sqmMaterials: [], specialJobs: [], soJobs: [], fieldJobs: [], purchases: [] });
 
 export interface ItemFields {
   name: string;
@@ -60,7 +61,23 @@ export type Op =
   | { kind: 'fieldEbm'; id: string; job_id: string; ebm_id: string; number: string; date: string; what: string; amount: number; file: string }
   | { kind: 'fieldEbmRemove'; id: string; job_id: string; ebm_id: string; note: string }
   | { kind: 'fieldDone'; id: string; job_id: string }
-  | { kind: 'cancelField'; id: string; job_id: string; reason: string };
+  | { kind: 'cancelField'; id: string; job_id: string; reason: string }
+  | { kind: 'savePurchase'; id: string; pr_id: string; purchase: PurchaseFields; reason: string }
+  | { kind: 'purchaseDecide'; id: string; pr_id: string; approve: boolean; note: string }
+  | { kind: 'purchasePay'; id: string; pr_id: string; pay_id: string; amount: number; method: PayMethod; ref: string; date: string; proof: string[] }
+  | { kind: 'purchasePaySet'; id: string; pr_id: string; pay_id: string; amount: number; note: string }
+  | { kind: 'purchaseReceive'; id: string; pr_id: string; received: Record<string, number>; note: string }
+  | { kind: 'purchaseEbm'; id: string; pr_id: string; ebm_id: string; number: string; date: string; amount: number; file: string }
+  | { kind: 'purchaseEbmRemove'; id: string; pr_id: string; ebm_id: string }
+  | { kind: 'cancelPurchase'; id: string; pr_id: string; reason: string };
+
+export interface PurchaseFields {
+  supplier: string;
+  supplier_phone: string;
+  notes: string;
+  lines: Omit<PurchaseLine, 'received'>[];
+  files: string[];
+}
 
 export interface FieldFields {
   kind: FieldKind;

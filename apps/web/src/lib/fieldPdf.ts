@@ -1,7 +1,7 @@
 // PDFs for field jobs: the contract-style job sheet for the person in charge to sign,
 // and the monthly summary for Admin, Boss and Finance. Same First Choice look as the other reports.
 
-import { fieldMoney, FIELD_GROUPS, FIELD_KINDS, PAY_METHODS, sqmDate, type FieldJob } from '@fca/core';
+import { fieldMoney, FIELD_GROUPS, FIELD_KINDS, PAY_METHODS, purchaseMoney, sqmDate, type FieldJob, type Purchase } from '@fca/core';
 import { loadLogo, type Logo } from './specialPdf';
 
 type RGB = [number, number, number];
@@ -347,6 +347,67 @@ export async function buildFieldMonthly(all: FieldJob[], month: string, madeBy: 
     });
   }
 
+  footer(madeBy);
+  return doc.output('blob');
+}
+
+/** Purchase sheet: supplier, items, approval, payments, receiving and EBM. */
+export async function buildPurchasePdf(p: Purchase, madeBy: string): Promise<Blob> {
+  const { doc, autoTable, M, header, footer, lastY, heading, tableStyle } = await setup('portrait');
+  const m = purchaseMoney(p);
+  header('Stock purchase', `${p.pr_no} · ${sqmDate(p.created_at.slice(0, 10))}`);
+  autoTable(doc, {
+    ...tableStyle,
+    startY: 32,
+    margin: { left: M, right: M },
+    body: [
+      ['Supplier', `${p.supplier}${p.supplier_phone ? ` · ${p.supplier_phone}` : ''}`],
+      ['Asked by', p.created_by_name],
+      ['Approval', p.status === 'approved' || p.status === 'received' ? `Approved by ${p.decided_by_name}${p.decided_at ? ` on ${sqmDate(p.decided_at.slice(0, 10))}` : ''}` : p.status === 'rejected' ? 'Sent back' : 'Waiting for approval'],
+      ['Received', p.received_at ? `By ${p.received_by_name} on ${sqmDate(p.received_at.slice(0, 10))}` : 'Not yet'],
+      ...(p.notes ? [['Notes', p.notes]] : []),
+    ],
+    columnStyles: { 0: { cellWidth: 34, textColor: MUT }, 1: { fontStyle: 'bold' } },
+  });
+  let y = lastY() + 8;
+  heading('Items', y);
+  autoTable(doc, {
+    ...tableStyle,
+    startY: y + 2,
+    margin: { left: M, right: M },
+    head: [['#', 'Item', 'GSM', 'Size', 'Qty', 'Received', 'Price', 'Total']],
+    body: [
+      ...p.lines.map((l, i) => [String(i + 1), l.name, l.gsm || '–', l.size || '–', `${l.qty} ${l.unit}`, l.received == null ? '–' : String(l.received), rwf(l.unit_price), rwf((l.received ?? l.qty) * l.unit_price)]),
+      [{ content: 'Total (RWF)', colSpan: 7, styles: { fontStyle: 'bold' } }, { content: rwf(m.cost), styles: { fontStyle: 'bold', halign: 'right' } }],
+    ],
+    columnStyles: { 0: { cellWidth: 8, textColor: MUT }, 4: { halign: 'right' }, 5: { halign: 'right' }, 6: { halign: 'right' }, 7: { halign: 'right' } },
+  });
+  y = lastY() + 8;
+  heading('Payments', y);
+  autoTable(doc, {
+    ...tableStyle,
+    startY: y + 2,
+    margin: { left: M, right: M },
+    head: [['Date', 'How', 'Reference', 'Paid by', 'Amount']],
+    body: [
+      ...(p.payments.length ? p.payments.map((x) => [sqmDate(x.date), PAY_METHODS[x.method], x.ref, x.by, rwf(x.amount)]) : [[{ content: 'No payment yet.', colSpan: 5, styles: { textColor: MUT } }]]),
+      [{ content: 'Still to pay', colSpan: 4, styles: { fontStyle: 'bold', textColor: m.toPay ? RED : GREEN } }, { content: rwf(m.toPay), styles: { fontStyle: 'bold', halign: 'right', textColor: m.toPay ? RED : GREEN } }],
+    ],
+    columnStyles: { 4: { halign: 'right' } },
+  });
+  y = lastY() + 8;
+  heading('EBM receipts', y);
+  autoTable(doc, {
+    ...tableStyle,
+    startY: y + 2,
+    margin: { left: M, right: M },
+    head: [['Date', 'EBM number', 'Added by', 'Amount']],
+    body: [
+      ...(p.ebms.length ? p.ebms.map((e) => [sqmDate(e.date), e.number, e.by, rwf(e.amount)]) : [[{ content: 'No EBM yet.', colSpan: 4, styles: { textColor: MUT } }]]),
+      [{ content: 'EBM still missing', colSpan: 3, styles: { fontStyle: 'bold', textColor: m.ebmLeft ? RED : GREEN } }, { content: rwf(m.ebmLeft), styles: { fontStyle: 'bold', halign: 'right', textColor: m.ebmLeft ? RED : GREEN } }],
+    ],
+    columnStyles: { 3: { halign: 'right' } },
+  });
   footer(madeBy);
   return doc.output('blob');
 }

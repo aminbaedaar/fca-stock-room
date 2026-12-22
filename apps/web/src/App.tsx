@@ -19,6 +19,7 @@ import { SpecialJobs } from './pages/SpecialJobs';
 import { WaitingApproval } from './pages/WaitingApproval';
 import { SoJobs } from './pages/SoJobs';
 import { FieldJobs } from './pages/FieldJobs';
+import { Purchases } from './pages/Purchases';
 
 /** Shows a desktop notification when a new Monday summary arrives. */
 function ReportWatcher() {
@@ -54,6 +55,7 @@ function Shell() {
           <Route path="special-jobs" element={<Navigate to="/complimentary" replace />} />
           <Route path="so-jobs" element={<SoJobs />} />
           <Route path="field-jobs" element={<FieldJobs />} />
+          {me.role === 'finance' && <Route path="purchases" element={<Purchases />} />}
           <Route path="*" element={<Navigate to={me.role === 'finance' ? '/field-jobs' : '/calculator'} replace />} />
         </Route>
       </Routes>
@@ -74,6 +76,7 @@ function Shell() {
           <Route path="special-jobs" element={<Navigate to="/complimentary" replace />} />
           <Route path="so-jobs" element={<SoJobs />} />
           <Route path="field-jobs" element={<FieldJobs />} />
+          <Route path="purchases" element={<Purchases />} />
           {can(me.role, 'roles') && <Route path="team" element={<Team />} />}
           <Route path="import" element={<Import />} />
           <Route path="print" element={<PrintSheet />} />

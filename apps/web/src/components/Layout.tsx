@@ -58,11 +58,19 @@ export function Layout() {
     : j.created_by === me.user_id && j.status === 'rejected',
   ).length;
   const field: [string, string, number] = ['/field-jobs', t('nav.fieldJobs'), fieldBadge];
-  const links: [string, string, number?][] = !seesStock ? [...(me.role === 'finance' ? [field] : []), ['/calculator', t('nav.calculator')], ['/so-jobs', t('nav.soJobs'), lateSo], ...(me.role === 'finance' ? [] : [field]), ['/complimentary', t('nav.complimentary')], ['/no-sales-order', t('nav.noSalesOrder')]] : [
+  const prBadge = data.purchases.filter((p) =>
+    p.cancelled ? false
+    : can(me.role, 'field_edit') && p.status === 'pending' ? true
+    : can(me.role, 'field_pay') && (p.status === 'approved' || p.status === 'received') && p.paid_total < p.cost_total ? true
+    : can(me.role, 'stock') && p.status === 'approved',
+  ).length;
+  const purchases: [string, string, number] = ['/purchases', t('nav.purchases'), prBadge];
+  const links: [string, string, number?][] = !seesStock ? [...(me.role === 'finance' ? [field, purchases] : []), ['/calculator', t('nav.calculator')], ['/so-jobs', t('nav.soJobs'), lateSo], ...(me.role === 'finance' ? [] : [field]), ['/complimentary', t('nav.complimentary')], ['/no-sales-order', t('nav.noSalesOrder')]] : [
     ['/', t('nav.dashboard')],
     ['/stock', t('nav.stock')],
     ['/movements', t('nav.movements')],
     ['/requests', t('nav.requests'), pendingRequests],
+    purchases,
     ['/calculator', t('nav.calculator')],
     ['/jobs', t('nav.jobs')],
     ['/so-jobs', t('nav.soJobs'), lateSo],

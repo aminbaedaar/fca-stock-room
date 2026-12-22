@@ -48,7 +48,7 @@ let mesh: string;
 beforeAll(async () => {
   db = new PGlite();
   await db.exec(SHIM);
-  for (const f of ['0001_schema.sql', '0002_functions.sql', '0003_rls.sql', '0004_sqm.sql', '0005_calculator_role.sql', '0006_viewer_calculator_only.sql', '0007_team_and_reverse.sql', '0008_new_users_viewer.sql', '0009_special_jobs.sql', '0010_special_jobs_deleted.sql', '0011_approve_new_members.sql', '0012_catch_up_live.sql', '0013_sales_order_jobs.sql', '0014_field_jobs.sql']) await db.exec(migration(f));
+  for (const f of ['0001_schema.sql', '0002_functions.sql', '0003_rls.sql', '0004_sqm.sql', '0005_calculator_role.sql', '0006_viewer_calculator_only.sql', '0007_team_and_reverse.sql', '0008_new_users_viewer.sql', '0009_special_jobs.sql', '0010_special_jobs_deleted.sql', '0011_approve_new_members.sql', '0012_catch_up_live.sql', '0013_sales_order_jobs.sql', '0014_field_jobs.sql', '0015_stock_purchases.sql']) await db.exec(migration(f));
   await db.exec('grant usage on schema public, auth to authenticated; grant select on all tables in schema public to authenticated;');
   for (const n of ['amin', 'stella', 'boss', 'mary', 'eric', 'carl', 'fina']) await signUp(n);
   for (const n of ['stella', 'boss', 'mary', 'eric', 'carl', 'fina']) await as('amin', 'select approve_member($1, true)', [users[n]]);
@@ -501,5 +501,66 @@ describe('field jobs', () => {
     const [c] = await as('stella', `select * from cancel_field_job($1, 'client said no')`, [id]);
     expect(c.cancelled).toBe(true);
     await expect(as('amin', `update field_jobs set status = 'done'`)).rejects.toThrow(/permission denied/);
+  });
+});
+
+describe('stock purchases', () => {
+  const body = (qty = 5, price = 95000) => ({
+    supplier: 'Kigali Paper', supplier_phone: '', notes: '', files: [],
+    lines: [
+      { id: 'g', item_id: glossy, qty, unit_price: price },
+      { id: 'n', item_id: null, name: 'Art paper', gsm: '170', size: 'A3', category: 'Print Media', unit: 'Boxes', qty: 10, unit_price: 28000 },
+    ],
+  });
+  const save = (who: string, id: string, b: object = body(), reason = '') => as(who, 'select * from save_purchase($1, $2::jsonb, $3)', [id, JSON.stringify(b), reason]);
+  let pr: string;
+
+  it('stock staff ask to buy; Viewers cannot; Finance sees it', async () => {
+    pr = randomUUID();
+    const [r] = await save('stella', pr);
+    expect(r.pr_no).toMatch(/^PR-\d{4}-0001$/);
+    expect(Number(r.cost_total)).toBe(5 * 95000 + 280000);
+    expect(r.lines[0].name).toBe('GLOSSY STICKER');
+    await expect(save('eric', randomUUID())).rejects.toThrow(/not allowed/);
+    expect((await as('fina', 'select id from purchases')).length).toBe(1);
+    expect((await as('eric', 'select id from purchases')).length).toBe(0);
+  });
+
+  it('only Admin and Boss approve and change it; changes are kept', async () => {
+    await expect(as('mary', `select purchase_decide($1, true, '')`, [pr])).rejects.toThrow(/not allowed/);
+    await expect(save('mary', pr, body(4))).rejects.toThrow(/Only Admin and Boss/);
+    const [c] = await save('boss', pr, body(4, 90000), 'supplier gave a discount');
+    expect(c.updates.at(-1).note).toMatch(/GLOSSY STICKER 5 x 95,000 → 4 x 90,000 · supplier gave a discount/);
+    await expect(as('stella', `select purchase_receive($1, '{"g": 4}', '')`, [pr])).rejects.toThrow(/Only approved/);
+    await as('boss', `select purchase_decide($1, true, '')`, [pr]);
+  });
+
+  it('Finance pays with proof; receiving puts it into stock and adds new items', async () => {
+    await expect(as('stella', `select purchase_pay($1, 'p1', 100, 'momo', '', current_date, '["x"]')`, [pr])).rejects.toThrow(/not allowed/);
+    await expect(as('fina', `select purchase_pay($1, 'p1', 100, 'momo', '', current_date, '[]')`, [pr])).rejects.toThrow(/proof/);
+    await as('fina', `select purchase_pay($1, 'p1', 300000, 'bank', 'TT 55', current_date, '["f/p.jpg"]')`, [pr]);
+    const before = await qtyOf(glossy);
+    const [r] = await as('stella', `select * from purchase_receive($1, '{"g": 3, "n": 10}', 'one roll short')`, [pr]);
+    expect(r.status).toBe('received');
+    expect(await qtyOf(glossy)).toBe(before + 3);
+    expect(Number(r.cost_total)).toBe(3 * 90000 + 280000);
+    const art = (await db.query<{ name: string; qty: string; unit: string }>(`select name, qty, unit from items where note like 'Added from PR-%'`)).rows;
+    expect(art).toEqual([{ name: 'ART PAPER 170GSM', qty: '10.000', unit: 'Boxes' }]);
+    const moves = (await db.query<{ type: string; job: string }>(`select type, job from moves where job = $1 order by type`, [r.pr_no])).rows;
+    expect(moves.map((m) => m.type)).toEqual(['in', 'in']);
+    const [again] = await as('stella', `select * from purchase_receive($1, '{"g": 3}', '')`, [pr]);
+    expect(again.status).toBe('received');
+    expect(await qtyOf(glossy)).toBe(before + 3);
+    await expect(save('boss', pr)).rejects.toThrow(/already received/);
+  });
+
+  it('EBM is uploaded with its amount; cancelled purchases are kept', async () => {
+    const [e] = await as('stella', `select * from purchase_ebm($1, 'e1', 'EBM 77', current_date, 550000, 'x/e.jpg')`, [pr]);
+    expect(Number(e.ebm_total)).toBe(550000);
+    const id = randomUUID();
+    await save('stella', id);
+    const [c] = await as('stella', `select * from cancel_purchase($1, 'not needed now')`, [id]);
+    expect(c.cancelled).toBe(true);
+    await expect(as('amin', `update purchases set status = 'received'`)).rejects.toThrow(/permission denied/);
   });
 });

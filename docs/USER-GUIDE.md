@@ -135,6 +135,18 @@ The job you are working on is kept on your device until you press **New job**.
 
 ---
 
+## Stock purchases — Staff, Managers, Bosses, Admin (payments: Finance)
+
+When material has to be bought from outside, ask for it under **Purchases** instead of adding it to stock by hand.
+
+1. **Ask to buy** — the supplier, then each item: pick one from the stock list or choose **New item** (name, size, category, unit), plus GSM, quantity and price. The total is worked out for you. Add the quotation photo if you have one. You get a number like **PR-2026-0001**.
+2. **Admin or Boss approve** it, or send it back with a reason (you fix it and send it again). Only Admin and Boss can change a purchase after it is sent; every change is kept in its history.
+3. **Finance pays** the supplier and adds the screenshot of the proof of payment.
+4. When the material arrives, press **Mark received** and enter what really came. **The stock goes up by itself** (an "in" movement with the PR number), and new items are added to the stock list.
+5. **Upload the supplier's EBM** (number, date, amount, photo).
+
+A purchase is **Complete** when it is received, fully paid and the EBM covers its total. The tabs show what is waiting for approval, to pay, to receive and with EBM missing. **Purchase PDF** prints the whole sheet.
+
 ## Sales order jobs — everyone
 
 Follow every job that has a sales order, from artwork to delivery.

@@ -30,7 +30,7 @@ export interface Backend {
 }
 
 /** special-jobs: complimentary / no SO screenshots; so-jobs: sales order and artwork files (photos, PDFs). */
-export type FileBucket = 'special-jobs' | 'so-jobs' | 'field-jobs';
+export type FileBucket = 'special-jobs' | 'so-jobs' | 'field-jobs' | 'purchases';
 
 /** An error from the server about the request itself (not a lost connection). */
 export class ServerError extends Error {}

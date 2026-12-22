@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { FCA_SQM_MATERIALS, type Count, type FieldJob, type Item, type Member, type Move, type Report, type SoJob, type SpecialJob, type SqmMaterial, type StockRequest } from '@fca/core';
+import { FCA_SQM_MATERIALS, type Count, type FieldJob, type Purchase, type Item, type Member, type Move, type Report, type SoJob, type SpecialJob, type SqmMaterial, type StockRequest } from '@fca/core';
 import { ServerError, type Backend } from './backend';
 import type { Op, Snapshot } from './types';
 import { localAssistant } from './localAssistant';
@@ -112,7 +112,7 @@ export const supabaseBackend: Backend = {
 
   async load() {
     const since = new Date(Date.now() - 400 * 86_400_000).toISOString().slice(0, 10);
-    const [items, counts, moves, requests, reports, members, sqm, special, so, field] = await Promise.all([
+    const [items, counts, moves, requests, reports, members, sqm, special, so, field, purchases] = await Promise.all([
       all<Item>((a, b) => sb().from('items').select('*').order('sort').range(a, b)),
       all<Count & { item_id: string }>((a, b) => sb().from('counts').select('*').gte('date', since).order('date').range(a, b)),
       all<Move>((a, b) => sb().from('moves').select('*').order('at', { ascending: false }).range(a, b), 5000),
@@ -127,6 +127,8 @@ export const supabaseBackend: Backend = {
       all<SoJob>((a, b) => sb().from('so_jobs').select('*').order('created_at', { ascending: false }).range(a, b), 5000).catch(() => [] as SoJob[]),
       // Until 0014_field_jobs.sql is run, there are none.
       all<FieldJob>((a, b) => sb().from('field_jobs').select('*').order('created_at', { ascending: false }).range(a, b), 5000).catch(() => [] as FieldJob[]),
+      // Until 0015_stock_purchases.sql is run, there are none.
+      all<Purchase>((a, b) => sb().from('purchases').select('*').order('created_at', { ascending: false }).range(a, b), 5000).catch(() => [] as Purchase[]),
     ]);
     const byItem = new Map<string, Count[]>();
     for (const c of counts) {
@@ -144,6 +146,13 @@ export const supabaseBackend: Backend = {
       specialJobs: special.map((j) => ({ ...j, sqm: num(j.sqm), lines: (j.lines ?? []).map((l) => ({ ...l, width_cm: num(l.width_cm), height_cm: num(l.height_cm), qty: num(l.qty) })), updates: j.updates ?? [], photos: j.photos ?? [] })),
       soJobs: so.map((j) => ({ ...j, tasks: j.tasks ?? [], files: j.files ?? [], updates: j.updates ?? [] })),
       fieldJobs: field.map(fixField),
+      purchases: purchases.map((p) => ({
+        ...p, cost_total: num(p.cost_total), paid_total: num(p.paid_total), ebm_total: num(p.ebm_total),
+        lines: (p.lines ?? []).map((l) => ({ ...l, qty: num(l.qty), unit_price: num(l.unit_price), received: l.received == null ? null : num(l.received) })),
+        payments: (p.payments ?? []).map((x) => ({ ...x, amount: num(x.amount), proof: x.proof ?? [] })),
+        ebms: (p.ebms ?? []).map((e) => ({ ...e, amount: num(e.amount) })),
+        files: p.files ?? [], updates: p.updates ?? [],
+      })),
     } satisfies Snapshot;
   },
 
@@ -226,6 +235,22 @@ export const supabaseBackend: Backend = {
         return rpc('field_job_done', { p_job: op.job_id });
       case 'cancelField':
         return rpc('cancel_field_job', { p_job: op.job_id, p_reason: op.reason });
+      case 'savePurchase':
+        return rpc('save_purchase', { p_id: op.pr_id, p_purchase: op.purchase, p_reason: op.reason });
+      case 'purchaseDecide':
+        return rpc('purchase_decide', { p_id: op.pr_id, p_approve: op.approve, p_note: op.note });
+      case 'purchasePay':
+        return rpc('purchase_pay', { p_id: op.pr_id, p_pay: op.pay_id, p_amount: op.amount, p_method: op.method, p_ref: op.ref, p_date: op.date, p_proof: op.proof });
+      case 'purchasePaySet':
+        return rpc('purchase_pay_set', { p_id: op.pr_id, p_pay: op.pay_id, p_amount: op.amount, p_note: op.note });
+      case 'purchaseReceive':
+        return rpc('purchase_receive', { p_id: op.pr_id, p_received: op.received, p_note: op.note });
+      case 'purchaseEbm':
+        return rpc('purchase_ebm', { p_id: op.pr_id, p_ebm: op.ebm_id, p_number: op.number, p_date: op.date, p_amount: op.amount, p_file: op.file });
+      case 'purchaseEbmRemove':
+        return rpc('purchase_ebm_remove', { p_id: op.pr_id, p_ebm: op.ebm_id });
+      case 'cancelPurchase':
+        return rpc('cancel_purchase', { p_id: op.pr_id, p_reason: op.reason });
     }
   },
 

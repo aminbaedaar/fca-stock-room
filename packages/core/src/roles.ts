@@ -9,8 +9,8 @@ export type Permission =
   | 'approve_special' // approve them, tick invoiced, weekly PDF
   | 'field' // make field jobs, ask for money, upload EBM (own jobs)
   | 'field_all' // see every field job and its money
-  | 'field_edit' // change prices, payments and money asked after a job is sent
-  | 'field_pay' // pay field jobs (with proof), monthly field jobs report
+  | 'field_edit' // change prices, payments and money asked after a job is sent; approve stock purchases
+  | 'field_pay' // pay field jobs and stock purchases (with proof), monthly field jobs report
   | 'request'
   | 'stock' // stock in / stock out
   | 'adjust' // manual adjustments
@@ -76,7 +76,7 @@ export const PERMISSION_ROWS: { label: string; perm: Permission }[] = [
   { label: 'Make field jobs, ask for money, upload EBM (own jobs)', perm: 'field' },
   { label: 'See all field jobs and their money', perm: 'field_all' },
   { label: 'Pay field jobs with proof, monthly field report', perm: 'field_pay' },
-  { label: 'Change field job prices and payments', perm: 'field_edit' },
+  { label: 'Change field job prices and payments; approve stock purchases', perm: 'field_edit' },
   { label: 'See stock, movements, dashboard, AI assistant', perm: 'view' },
   { label: 'Request material for a job', perm: 'request' },
   { label: 'Stock in / stock out', perm: 'stock' },
