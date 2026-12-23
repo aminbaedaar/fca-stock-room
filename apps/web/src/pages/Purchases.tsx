@@ -1,10 +1,9 @@
 import { useMemo, useState } from 'react';
-import { can, CATEGORIES, fmtDateTime, itemLabel, kigaliDay, PAY_METHODS, purchaseMoney, sqmDate, UNITS, type Category, type PayMethod, type Purchase, type Unit } from '@fca/core';
+import { can, CATEGORIES, fmtDateTime, itemLabel, itemStats, kigaliDay, PAY_METHODS, purchaseMoney, sqmDate, UNITS, type Category, type PayMethod, type Purchase, type Unit } from '@fca/core';
 import { newId, useStore } from '../data/store';
 import { fmtMoney } from '../data/engine';
 import type { PurchaseFields } from '../data/types';
 import { Empty, Field, Modal } from '../components/ui';
-import { ItemPicker } from '../components/ItemPicker';
 import { FileThumb, upload } from './FieldJobs';
 import { saveFile } from '../lib/save';
 
@@ -219,15 +218,36 @@ function PurchaseForm({ p, onClose }: { p: Purchase | null; onClose: () => void 
   const [supplier, setSupplier] = useState(p?.supplier ?? '');
   const [phone, setPhone] = useState(p?.supplier_phone ?? '');
   const [notes, setNotes] = useState(p?.notes ?? '');
-  const [lines, setLines] = useState<(Line & { isNew: boolean })[]>((p?.lines ?? [blank()]).map((l) => ({ ...l, isNew: !l.item_id })));
+  const [lines, setLines] = useState<(Line & { isNew: boolean })[]>((p?.lines ?? []).map((l) => ({ ...l, isNew: !l.item_id })));
+  const [tab, setTab] = useState<Category>('Print Media');
+  const [q, setQ] = useState('');
   const [files, setFiles] = useState<string[]>(p?.files ?? []);
   const [reason, setReason] = useState('');
   const [uploading, setUploading] = useState(0);
   const items = useMemo(() => data.items.filter((i) => i.active), [data.items]);
+  // Stock list of the tab: out / low first (what needs buying), then the rest by name.
+  const rank = { out: 0, low: 1, ok: 2 } as const;
+  const listed = useMemo(() => {
+    const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    return items
+      .filter((i) => (words.length ? true : i.category === tab))
+      .filter((i) => words.every((w) => `${i.name} ${i.size} ${i.category}`.toLowerCase().includes(w)))
+      .map((i) => ({ i, st: itemStats(i) }))
+      .sort((a, b) => rank[a.st.status] - rank[b.st.status] || a.i.name.localeCompare(b.i.name) || a.i.size.localeCompare(b.i.size));
+  }, [items, tab, q]);
+  const byItem = new Map(lines.filter((l) => !l.isNew && l.item_id).map((l) => [l.item_id!, l]));
+  const tick = (it: (typeof items)[number], suggested: number) => {
+    const had = byItem.get(it.id);
+    if (had) return setLines((ls) => ls.filter((l) => l.id !== had.id));
+    setLines((ls) => [...ls, { ...blank(), isNew: false, item_id: it.id, name: it.name, size: it.size, unit: it.unit, category: it.category, qty: suggested > 0 ? suggested : 1 }]);
+  };
+  const newLines = lines.filter((l) => l.isNew);
+  const picked = (c: Category) => lines.filter((l) => !l.isNew && l.category === c).length;
   const set = (id: string, patch: Partial<Line & { isNew: boolean }>) => setLines((ls) => ls.map((l) => (l.id === id ? { ...l, ...patch } : l)));
   const total = lines.reduce((t, l) => t + (l.qty || 0) * (l.unit_price || 0), 0);
   const save = () => {
     if (uploading) return toast('Wait: files are still uploading.', 'error');
+    if (!lines.length) return toast('Tick at least one item, or add a new item.', 'error');
     const fields: PurchaseFields = { supplier, supplier_phone: phone, notes, files, lines: lines.map(({ isNew, ...l }) => (isNew ? { ...l, item_id: null } : l)) };
     if (dispatch({ kind: 'savePurchase', id: newId(), pr_id: p?.id ?? newId(), purchase: fields, reason })) {
       toast(p ? 'Purchase saved' : 'Sent to Admin / Boss for approval');
@@ -238,47 +258,73 @@ function PurchaseForm({ p, onClose }: { p: Purchase | null; onClose: () => void 
     <Modal
       title={p ? `Edit ${p.pr_no}` : 'Ask to buy for stock'}
       onClose={onClose}
-      footer={<><b>Total: {money(total)} RWF</b><span className="spacer" /><button className="btn ghost" onClick={onClose}>Cancel</button><button className="btn primary" onClick={save}>{p ? 'Save' : 'Send for approval'}</button></>}
+      footer={<><b>{lines.length} item{lines.length === 1 ? '' : 's'} · Total: {money(total)} RWF</b><span className="spacer" /><button className="btn ghost" onClick={onClose}>Cancel</button><button className="btn primary" onClick={save}>{p ? 'Save' : 'Send for approval'}</button></>}
     >
       <div className="fields">
         <Field label="Supplier name *"><input value={supplier} onChange={(e) => setSupplier(e.target.value)} maxLength={120} autoFocus /></Field>
         <Field label="Supplier phone"><input value={phone} onChange={(e) => setPhone(e.target.value)} maxLength={40} inputMode="tel" /></Field>
       </div>
-      <h3 className="small" style={{ margin: '14px 0 6px' }}>Items to buy</h3>
-      {lines.map((l, n) => (
+      <h3 className="small" style={{ margin: '14px 0 6px' }}>Items to buy <span className="muted">(tick what you need; out of stock and low are on top)</span></h3>
+      <div className="pr-tabs">
+        <div className="chips" role="tablist" aria-label="Category">
+          {CATEGORIES.map((c) => (
+            <button key={c} role="tab" aria-selected={tab === c && !q} className={`chip${tab === c && !q ? ' on' : ''}`} onClick={() => { setTab(c); setQ(''); }}>
+              {c}{picked(c) ? ` (${picked(c)})` : ''}
+            </button>
+          ))}
+        </div>
+        <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search all stock…" aria-label="Search stock items" />
+      </div>
+      <div className="pr-list" role="list">
+        {listed.map(({ i, st }) => {
+          const l = byItem.get(i.id);
+          return (
+            <div key={i.id} role="listitem" className={`pr-row${l ? ' on' : ''}`}>
+              <label className="pr-tick">
+                <input type="checkbox" checked={!!l} onChange={() => tick(i, st.suggestedOrder)} />
+                <span className="pr-name">{i.name}<span className="muted"> {i.size}</span></span>
+                <span className={`pr-stock ${st.status}`}>{st.status === 'out' ? 'Out · ' : st.status === 'low' ? 'Low · ' : ''}stock {Number(i.qty.toFixed(2))} {i.unit}</span>
+              </label>
+              {l && (
+                <div className="pr-row-fields">
+                  <input value={l.gsm} onChange={(e) => set(l.id, { gsm: e.target.value })} maxLength={20} placeholder="GSM" aria-label={`GSM of ${i.name} ${i.size}`} style={{ width: 70 }} />
+                  <input type="number" min="0" step="any" value={l.qty || ''} onChange={(e) => set(l.id, { qty: Number(e.target.value) })} aria-label={`Qty of ${i.name} ${i.size}`} placeholder={`Qty (${i.unit})`} style={{ width: 90 }} />
+                  <span className="muted small">×</span>
+                  <input type="number" min="0" step="any" value={l.unit_price || ''} onChange={(e) => set(l.id, { unit_price: Number(e.target.value) })} aria-label={`Price each of ${i.name} ${i.size}`} placeholder="Price each" style={{ width: 110 }} />
+                  <b className="num small">= {money((l.qty || 0) * (l.unit_price || 0))}</b>
+                </div>
+              )}
+            </div>
+          );
+        })}
+        {!listed.length && <p className="muted small" style={{ padding: 8 }}>No stock item matches. Add it as a new item below.</p>}
+      </div>
+
+      <h3 className="small" style={{ margin: '14px 0 6px' }}>New items <span className="muted">(not in the stock list yet; added to stock when received)</span></h3>
+      {newLines.map((l, n) => (
         <div key={l.id} className="pr-line">
           <div className="pr-line-head">
-            <b className="small">Item {n + 1}</b>
-            <div className="chips">
-              <button className={`chip small${!l.isNew ? ' on' : ''}`} onClick={() => set(l.id, { isNew: false })}>In stock list</button>
-              <button className={`chip small${l.isNew ? ' on' : ''}`} onClick={() => set(l.id, { isNew: true, item_id: null })}>New item</button>
-            </div>
+            <b className="small">New item {n + 1}</b>
             <span className="spacer" />
-            {lines.length > 1 && <button className="btn small ghost" onClick={() => setLines((ls) => ls.filter((x) => x.id !== l.id))} aria-label="Remove item">✕</button>}
+            <button className="btn small ghost" onClick={() => setLines((ls) => ls.filter((x) => x.id !== l.id))} aria-label={`Remove new item ${n + 1}`}>✕</button>
           </div>
-          {!l.isNew ? (
-            <ItemPicker items={items} value={l.item_id} onChange={(id) => { const it = items.find((i) => i.id === id); set(l.id, { item_id: id, name: it?.name ?? '', size: it?.size ?? '', unit: it?.unit ?? l.unit, category: it?.category ?? l.category }); }} />
-          ) : (
-            <div className="fields">
-              <Field label="Item name *"><input value={l.name} onChange={(e) => set(l.id, { name: e.target.value })} maxLength={100} placeholder="Art paper" /></Field>
-              <Field label="Size"><input value={l.size} onChange={(e) => set(l.id, { size: e.target.value })} maxLength={40} placeholder="A3 / 1.27x50m" /></Field>
-              <Field label="Category">
-                <select value={l.category} onChange={(e) => set(l.id, { category: e.target.value as Category })}>{CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select>
-              </Field>
-              <Field label="Unit">
-                <select value={l.unit} onChange={(e) => set(l.id, { unit: e.target.value as Unit })}>{UNITS.map((u) => <option key={u}>{u}</option>)}</select>
-              </Field>
-            </div>
-          )}
           <div className="fields">
+            <Field label="Item name *"><input value={l.name} onChange={(e) => set(l.id, { name: e.target.value })} maxLength={100} placeholder="Art paper" /></Field>
+            <Field label="Size"><input value={l.size} onChange={(e) => set(l.id, { size: e.target.value })} maxLength={40} placeholder="A3 / 1.27x50m" /></Field>
+            <Field label="Category">
+              <select value={l.category} onChange={(e) => set(l.id, { category: e.target.value as Category })}>{CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select>
+            </Field>
+            <Field label="Unit">
+              <select value={l.unit} onChange={(e) => set(l.id, { unit: e.target.value as Unit })}>{UNITS.map((u) => <option key={u}>{u}</option>)}</select>
+            </Field>
             <Field label="GSM"><input value={l.gsm} onChange={(e) => set(l.id, { gsm: e.target.value })} maxLength={20} placeholder="170" /></Field>
-            <Field label={`Qty${l.item_id ? ` (${items.find((i) => i.id === l.item_id)?.unit ?? ''})` : ''} *`}><input type="number" min="0" step="any" value={l.qty || ''} onChange={(e) => set(l.id, { qty: Number(e.target.value) })} /></Field>
+            <Field label="Qty *"><input type="number" min="0" step="any" value={l.qty || ''} onChange={(e) => set(l.id, { qty: Number(e.target.value) })} /></Field>
             <Field label="Price each (RWF) *"><input type="number" min="0" step="any" value={l.unit_price || ''} onChange={(e) => set(l.id, { unit_price: Number(e.target.value) })} /></Field>
             <Field label="Total"><input readOnly value={money((l.qty || 0) * (l.unit_price || 0))} /></Field>
           </div>
         </div>
       ))}
-      <button className="btn small ghost" onClick={() => setLines((ls) => [...ls, { ...blank(), isNew: false }])}>+ Add item</button>
+      <button className="btn small" onClick={() => setLines((ls) => [...ls, { ...blank(), isNew: true, category: q ? 'Print Media' : tab, name: q.trim().toUpperCase() }])}>+ New item{q.trim() ? ` "${q.trim()}"` : ''}</button>
       <h3 className="small" style={{ margin: '14px 0 6px' }}>Quotation / proforma <span className="muted">(photo or PDF, optional)</span></h3>
       <div className="sj-photos">
         {files.map((f, i) => (
